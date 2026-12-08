@@ -1,15 +1,20 @@
 # Provenance of the generated linkml_meta crate. Written by regen.sh.
 # Do not edit by hand.
 generator_repo = git@github.com:linkml/linkml.git
-generator_revision = df320116c5acc205a1c006732ffc997647412303
-generator_describe = v1.11.1-461-gdf320116c
+generator_revision = 921a5d35c8c7a5e74a41e54457df57f9b8d1732b
+generator_describe = v1.11.1-568-g921a5d35c
 meta_yaml = src/schemaview/tests/data/meta.yaml
 
 # To reproduce: apply these generator changes on top of linkml/main,
 # then run ./regen.sh. They need not be merged; naming them is enough.
 # Newest first:
-# 9939180d4 feat(rustgen): target PyO3 0.29 and pyo3-stub-gen 0.23  (linkml/linkml#4154)
+# 039f4deed fix(rustgen): use yaml_serde instead of the unmaintained serde_yml  (linkml/linkml branch fix/rustgen-yaml-serde, PR not yet opened)
+# d577d8b40 Merge branch 'main' into fix/rustgen-orsubtype-base-variant  (linkml/linkml#3662)
+# e9756622f Merge branch 'main' into fix/rustgen-protected-name-serde  (linkml/linkml#3919)
 # 2f2383815 fix(rustgen): preserve LinkML slot name on the wire for escaped fields  (linkml/linkml#3919)
 # f404b2461 fix(rustgen): include concrete base class in its *OrSubtype enum  (linkml/linkml#3662)
-# Applying #3919 after #3662 conflicts only in tests/linkml/test_generators/test_rustgen.py
-# (both add tests at the same spot); keep both sides.
+# linkml/linkml#4154 is merged into linkml/main and no longer needs applying.
+# Stack used: linkml/main f7e2c8b4e, then merge the #3662 head, the #3919 head
+# and fix/rustgen-yaml-serde. The #3919 merge conflicts only in
+# tests/linkml/test_generators/test_rustgen.py (both add tests at the same
+# spot); keep both sides. The three local merge commits are not pushed.
