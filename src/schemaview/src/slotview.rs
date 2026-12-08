@@ -1,8 +1,9 @@
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 use crate::classview::ClassView;
 use crate::identifier::Identifier;
-use crate::schemaview::{EnumView, SchemaView};
+use crate::schemaview::{EnumView, SchemaView, SvRef};
 use crate::Converter;
 use linkml_meta::poly::SlotExpression;
 use linkml_meta::{SlotDefinition, SlotExpressionOrSubtype};
@@ -58,11 +59,17 @@ pub enum SlotInlineMode {
 /// Caches the resolved range class/enum, whether the range is scalar, and the
 /// resolved [`SlotContainerMode`] and [`SlotInlineMode`] for a single slot
 /// expression (or any-of branch).
+///
+/// The range class is kept by key and resolved on demand through
+/// [`range_class`](Self::range_class): a `RangeInfo` is cached inside its slot,
+/// which is cached inside its class, so holding the range `ClassView` itself
+/// would form an `Arc` cycle for any class reachable from its own slots.
 #[derive(Clone)]
 pub struct RangeInfo {
     pub e: SlotExpressionOrSubtype,
-    pub slotview: SlotView,
-    pub range_class: Option<ClassView>,
+    /// `(schema_uri, class_name)` of the range class, if the range is a class.
+    range_class_key: Option<(String, String)>,
+    sv: SvRef,
     pub range_enum: Option<EnumView>,
     pub is_range_scalar: bool,
     pub slot_container_mode: SlotContainerMode,
@@ -181,25 +188,30 @@ impl RangeInfo {
     /// Fallback range check by builtin type name. Only the range itself, never
     /// a class or enum, can be a number type.
     fn range_name_matches(&self, names: &[&str]) -> bool {
-        if self.range_class.is_some() || self.range_enum.is_some() {
+        if self.range_class_key.is_some() || self.range_enum.is_some() {
             return false;
         }
         self.e.range().is_some_and(|r| names.contains(&r))
     }
 
-    pub fn new(e: SlotExpressionOrSubtype, slotview: SlotView) -> Self {
-        let range_class = Self::determine_range_class(&e, &slotview);
-        let range_enum = Self::determine_range_enum(&e, &slotview);
+    /// Resolves the range of `e`, an expression of `slotview`.
+    pub(crate) fn new(e: SlotExpressionOrSubtype, slotview: &SlotView) -> Self {
+        let range_class = Self::determine_range_class(&e, slotview);
+        let range_enum = Self::determine_range_enum(&e, slotview);
         let is_range_scalar = Self::determine_range_scalar(&range_class);
         let slot_container_mode = Self::determine_slot_container_mode(&range_class, &e);
         let slot_inline_mode = Self::determine_slot_inline_mode(&range_class, &e);
         let (rdf_datatype_iri, is_range_iri) =
-            Self::determine_rdf_type_info(&e, &slotview, &range_class, &range_enum);
+            Self::determine_rdf_type_info(&e, slotview, &range_class, &range_enum);
         Self {
             e,
-            slotview,
-            range_class,
-            range_enum,
+            range_class_key: range_class
+                .as_ref()
+                .map(|cv| (cv.schema_id().to_owned(), cv.name().to_owned())),
+            sv: slotview.sv.downgrade(),
+            // EnumView holds no other view, so caching it is cycle-free once
+            // its back-reference is weak.
+            range_enum: range_enum.as_ref().map(EnumView::downgrade),
             is_range_scalar,
             slot_container_mode,
             slot_inline_mode,
@@ -208,19 +220,29 @@ impl RangeInfo {
         }
     }
 
+    /// The range class, if the range is a class.
+    pub fn range_class(&self) -> Option<ClassView> {
+        let (schema_uri, name) = self.range_class_key.as_ref()?;
+        self.sv
+            .get()
+            .get_class_by_schema(schema_uri, name)
+            .ok()
+            .flatten()
+    }
+
     fn determine_range_class(
         e: &SlotExpressionOrSubtype,
         slotview: &SlotView,
     ) -> Option<ClassView> {
         e.range().and_then(|r| {
-            if let Some(conv) = slotview.sv.converter_for_schema(&slotview.schema_uri) {
-                if let Ok(Some(cv)) = slotview.sv.get_class(&Identifier::new(r), &conv) {
+            if let Some(conv) = slotview.sv().converter_for_schema(&slotview.schema_uri) {
+                if let Ok(Some(cv)) = slotview.sv().get_class(&Identifier::new(r), &conv) {
                     return Some(cv);
                 }
             }
-            let conv = slotview.sv.converter();
+            let conv = slotview.sv().converter();
             slotview
-                .sv
+                .sv()
                 .get_class(&Identifier::new(r), &conv)
                 .ok()
                 .flatten()
@@ -229,14 +251,14 @@ impl RangeInfo {
 
     fn determine_range_enum(e: &SlotExpressionOrSubtype, slotview: &SlotView) -> Option<EnumView> {
         e.range().and_then(|r| {
-            if let Some(conv) = slotview.sv.converter_for_schema(&slotview.schema_uri) {
-                if let Ok(Some(ev)) = slotview.sv.get_enum(&Identifier::new(r), &conv) {
+            if let Some(conv) = slotview.sv().converter_for_schema(&slotview.schema_uri) {
+                if let Ok(Some(ev)) = slotview.sv().get_enum(&Identifier::new(r), &conv) {
                     return Some(ev);
                 }
             }
-            let conv = slotview.sv.converter();
+            let conv = slotview.sv().converter();
             slotview
-                .sv
+                .sv()
                 .get_enum(&Identifier::new(r), &conv)
                 .ok()
                 .flatten()
@@ -352,12 +374,12 @@ impl RangeInfo {
         };
 
         let conv = slotview
-            .sv
+            .sv()
             .converter_for_schema(&slotview.schema_uri)
-            .unwrap_or_else(|| Arc::new(slotview.sv.converter()));
+            .unwrap_or_else(|| Arc::new(slotview.sv().converter()));
 
         let id = Identifier::Name(range_name);
-        let ancestors = match slotview.sv.type_ancestors(&id, &conv) {
+        let ancestors = match slotview.sv().type_ancestors(&id, &conv) {
             Ok(a) => a,
             Err(_) => return (None, false),
         };
@@ -373,7 +395,7 @@ impl RangeInfo {
         // Walk the type hierarchy to find the most specific type_uri.
         // The SchemaView stores TypeDefinitions; we look up each ancestor
         // by name and check its type_uri field.
-        let data = slotview.sv.data();
+        let data = slotview.sv().data();
         let mut best_uri: Option<String> = None;
         'outer: for ancestor in &ancestors {
             let name = match ancestor {
@@ -387,7 +409,7 @@ impl RangeInfo {
                             // Use the converter for the schema that defines this type,
                             // since the CURIE prefix (e.g. "xsd:") is declared there.
                             let schema_conv = slotview
-                                .sv
+                                .sv()
                                 .converter_for_schema(schema_uri)
                                 .unwrap_or_else(|| conv.clone());
                             if let Ok(full) = Identifier::new(type_uri_curie).to_uri(&schema_conv) {
@@ -476,12 +498,18 @@ pub struct SlotViewData {
 
 /// Lightweight view over an effective LinkML slot definition.
 ///
-/// Cloning this type is cheap because it only clones an internal `Arc` handle.
+/// Cloning this type is cheap because it only clones internal `Arc` handles.
+///
+/// A `SlotView` keeps its [`SchemaView`] alive, so it stays usable after the
+/// `SchemaView` it came from is dropped. The exception is a slot view borrowed
+/// out of another view (e.g. from [`ClassView::slots`]): that one refers to its
+/// schema weakly, which is safe for as long as the borrow lasts, and cloning it
+/// yields a slot view that keeps the schema alive.
 #[derive(Clone)]
 pub struct SlotView {
     pub name: String,
     pub(crate) schema_uri: String,
-    pub sv: SchemaView,
+    sv: SvRef,
     data: Arc<SlotViewData>,
 }
 
@@ -495,12 +523,28 @@ impl SlotView {
         Self {
             name,
             schema_uri: schema_uri.to_owned(),
-            sv: schemaview.clone(),
+            sv: SvRef::from(schemaview),
             data: Arc::new(SlotViewData {
                 definitions,
                 cached_definition: OnceLock::new(),
                 cached_range_info: OnceLock::new(),
             }),
+        }
+    }
+
+    /// The [`SchemaView`] this slot was resolved from.
+    pub fn sv(&self) -> Cow<'_, SchemaView> {
+        self.sv.get()
+    }
+
+    /// A copy that refers to its schema weakly, for storing in a cache owned by
+    /// that schema (storing a strong copy there would be an `Arc` cycle).
+    pub(crate) fn downgrade(&self) -> SlotView {
+        SlotView {
+            name: self.name.clone(),
+            schema_uri: self.schema_uri.clone(),
+            sv: self.sv.downgrade(),
+            data: self.data.clone(),
         }
     }
 
@@ -546,7 +590,7 @@ impl SlotView {
     pub fn canonical_uri(&self) -> Identifier {
         let owner = self.definition().owner.clone();
         if let Some(ids) =
-            self.sv
+            self.sv()
                 .slot_canonical_ids(&self.schema_uri, owner.as_deref(), &self.name)
         {
             return ids.canonical_uri();
@@ -554,7 +598,7 @@ impl SlotView {
 
         if let Some(explicit_uri) = &self.definition().slot_uri {
             let id = Identifier::new(explicit_uri);
-            if let Some(conv) = self.sv.converter_for_schema(&self.schema_uri) {
+            if let Some(conv) = self.sv().converter_for_schema(&self.schema_uri) {
                 if let Ok(uri) = id.to_uri(&conv) {
                     return Identifier::Uri(uri);
                 }
@@ -562,8 +606,8 @@ impl SlotView {
             return id;
         }
 
-        let fallback = self.sv.get_uri(&self.schema_uri, &self.name);
-        if let Some(conv) = self.sv.converter_for_schema(&self.schema_uri) {
+        let fallback = self.sv().get_uri(&self.schema_uri, &self.name);
+        if let Some(conv) = self.sv().converter_for_schema(&self.schema_uri) {
             if let Ok(uri) = fallback.to_uri(&conv) {
                 return Identifier::Uri(uri);
             }
@@ -580,21 +624,21 @@ impl SlotView {
             let def = self.definition();
             if let Some(any_of) = def.any_of.clone() {
                 if !any_of.is_empty() {
-                    let sv = self.clone();
-                    let iter = any_of.clone().into_iter().map(move |expr| -> RangeInfo {
-                        RangeInfo::new(
-                            SlotExpressionOrSubtype::from(expr.as_ref().clone()),
-                            sv.clone(),
-                        )
-                    });
-                    return iter.collect();
+                    return any_of
+                        .iter()
+                        .map(|expr| {
+                            RangeInfo::new(
+                                SlotExpressionOrSubtype::from(expr.as_ref().clone()),
+                                self,
+                            )
+                        })
+                        .collect();
                 }
             }
-            std::iter::once(RangeInfo::new(
+            vec![RangeInfo::new(
                 SlotExpressionOrSubtype::from(def.clone()),
-                self.clone(),
-            ))
-            .collect()
+                self,
+            )]
         })
     }
 
@@ -603,7 +647,7 @@ impl SlotView {
     pub fn get_range_class(&self) -> Option<ClassView> {
         self.get_range_info()
             .first()
-            .and_then(|ri| ri.range_class.clone())
+            .and_then(RangeInfo::range_class)
     }
 
     /// Returns the range enum for the primary range expression, if the range
