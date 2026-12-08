@@ -640,8 +640,7 @@ pub fn harvest_subject<T: TripleSource>(
                     // Check for language-tagged literal on an inlined slot
                     // whose range class has lang_tag_slots
                     if lit.language().is_some() && inline_mode == SlotInlineMode::Inline {
-                        if let Some(range_class) = range_info.and_then(|ri| ri.range_class.as_ref())
-                        {
+                        if let Some(range_class) = range_info.and_then(|ri| ri.range_class()) {
                             if let Some((lang_slot, value_slot)) = range_class.lang_tag_slots() {
                                 let lang = lit.language().unwrap_or_default();
                                 let val = lit.value();

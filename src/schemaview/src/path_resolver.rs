@@ -195,7 +195,7 @@ impl SchemaView {
                         continue;
                     }
 
-                    if let Some(range_class) = ri.range_class.clone() {
+                    if let Some(range_class) = ri.range_class() {
                         // Add the range class itself
                         let key = (
                             range_class.schema_id().to_string(),

@@ -1,9 +1,10 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 
 use crate::converter::Converter;
 use crate::identifier::{
@@ -367,6 +368,76 @@ pub struct SchemaView {
     pub(crate) index: Arc<RwLock<SchemaIndex>>,
 }
 
+/// Non-owning counterpart of [`SchemaView`].
+#[derive(Clone)]
+pub(crate) struct WeakSchemaView {
+    data: Weak<ArcSwap<SchemaViewData>>,
+    index: Weak<RwLock<SchemaIndex>>,
+}
+
+impl WeakSchemaView {
+    fn upgrade(&self) -> Option<SchemaView> {
+        Some(SchemaView {
+            data: self.data.upgrade()?,
+            index: self.index.upgrade()?,
+        })
+    }
+}
+
+/// The back-reference a view keeps to the [`SchemaView`] it was resolved from.
+///
+/// The schema index caches views (`slot_entries`, `clas_view_cache`), and views
+/// cache other views (a class's slots, a slot's range info). A strong
+/// back-reference in any of those cached copies would form an `Arc` cycle
+/// through `SchemaView::index`, and the schema would never be freed.
+///
+/// So the rule is: every view stored *inside* the index or inside another
+/// view holds a [`SvRef::Weak`] (see the `downgrade` helpers on the views), and
+/// every view handed out *by value* holds a [`SvRef::Strong`], so it keeps the
+/// schema alive on its own. `Clone` enforces the second half: cloning a weak
+/// reference yields a strong one, so a view cloned out of a cache (which is how
+/// every lookup returns one) owns the schema.
+///
+/// A weak reference is only reachable by borrowing it out of a cache that a
+/// strong reference (a `SchemaView` or a handed-out view) keeps alive, so
+/// upgrading it always succeeds; a failure means that invariant was broken.
+pub(crate) enum SvRef {
+    Strong(SchemaView),
+    Weak(WeakSchemaView),
+}
+
+impl SvRef {
+    pub(crate) fn get(&self) -> Cow<'_, SchemaView> {
+        match self {
+            SvRef::Strong(sv) => Cow::Borrowed(sv),
+            SvRef::Weak(weak) => Cow::Owned(weak.upgrade().expect(
+                "schema view dropped while a view borrowed from it was in use; \
+                 a cached view must only be reached through a live view",
+            )),
+        }
+    }
+
+    pub(crate) fn downgrade(&self) -> SvRef {
+        match self {
+            SvRef::Strong(sv) => SvRef::Weak(sv.downgrade()),
+            SvRef::Weak(weak) => SvRef::Weak(weak.clone()),
+        }
+    }
+}
+
+impl Clone for SvRef {
+    /// Always yields a strong reference; see the type docs.
+    fn clone(&self) -> Self {
+        SvRef::Strong(self.get().into_owned())
+    }
+}
+
+impl From<&SchemaView> for SvRef {
+    fn from(sv: &SchemaView) -> Self {
+        SvRef::Strong(sv.clone())
+    }
+}
+
 impl Default for SchemaView {
     fn default() -> Self {
         Self::new()
@@ -416,7 +487,9 @@ impl SchemaView {
         J: IntoIterator<Item = String>,
     {
         let mut index = self.write_index();
-        index.slot_entries.insert(key.clone(), slot_view);
+        index
+            .slot_entries
+            .insert(key.clone(), slot_view.downgrade());
         index.slot_id_index.insert(key.clone(), canonical_ids);
         for name in names {
             let entry = index.slot_name_index.entry(name).or_default();
@@ -434,6 +507,13 @@ impl SchemaView {
         let entry = index.slot_uri_index.entry(scoped).or_default();
         if !entry.contains(&key) {
             entry.push(key);
+        }
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakSchemaView {
+        WeakSchemaView {
+            data: Arc::downgrade(&self.data),
+            index: Arc::downgrade(&self.index),
         }
     }
 
@@ -1316,7 +1396,7 @@ impl SchemaView {
         _ = class_view.get_descendants(true, false);
         self.write_index()
             .clas_view_cache
-            .insert(cache_key, class_view.clone());
+            .insert(cache_key, class_view.downgrade());
         Ok(Some(class_view))
     }
 
@@ -1701,4 +1781,154 @@ fn select_preferred_slot_view(pairs: &[(SlotKey, SlotView)]) -> Option<SlotView>
             a_order.cmp(&b_order)
         })
         .map(|(_, view)| view.clone())
+}
+
+#[cfg(test)]
+mod lifetime_tests {
+    //! Views must not keep their `SchemaView` alive through the index (an `Arc`
+    //! cycle leaks the whole schema), yet a view handed out must keep it alive
+    //! on its own (issue #137).
+
+    use super::*;
+    use linkml_meta::SlotDefinition;
+
+    /// A self-referential class (`knows`), an enum range, a subclass with a
+    /// `slot_usage` override, an attribute and a top-level slot: between them
+    /// every place a view gets cached inside another view or the index.
+    const SCHEMA: &str = "\
+id: https://example.org/lifetime
+name: lifetime
+default_prefix: lt
+prefixes:
+  lt: https://example.org/lifetime/
+slots:
+  nickname:
+    range: string
+enums:
+  Status:
+    permissible_values:
+      ACTIVE: {}
+      RETIRED: {}
+classes:
+  Person:
+    slots:
+      - nickname
+    attributes:
+      id:
+        identifier: true
+      knows:
+        range: Person
+        multivalued: true
+      status:
+        range: Status
+  Employee:
+    is_a: Person
+    slot_usage:
+      knows:
+        range: Employee
+";
+
+    fn schema_view() -> SchemaView {
+        let schema: SchemaDefinition = serde_yml::from_str(SCHEMA).unwrap();
+        let mut sv = SchemaView::new();
+        sv.add_schema(schema).unwrap();
+        sv
+    }
+
+    fn range_class_name(slot: &SlotView) -> Option<String> {
+        slot.get_range_class().map(|cv| cv.name().to_string())
+    }
+
+    fn slot_named<'a>(cv: &'a ClassView, name: &str) -> &'a SlotView {
+        cv.slots().iter().find(|s| s.name == name).unwrap()
+    }
+
+    /// Exercise every lookup and lazily filled cache, then drop everything:
+    /// nothing may survive.
+    #[test]
+    fn schema_view_and_views_are_freed() {
+        let sv = schema_view();
+        let index = Arc::downgrade(&sv.index);
+        let data = Arc::downgrade(&sv.data);
+        let conv = sv.converter();
+
+        let touch = |slot: &SlotView| {
+            slot.get_range_info();
+            slot.get_range_class();
+            slot.get_range_enum();
+            slot.determine_slot_container_mode();
+            slot.canonical_uri();
+        };
+        for cv in sv.class_views().unwrap() {
+            cv.slots().iter().for_each(touch);
+            cv.parent_class().unwrap();
+            cv.get_descendants(true, true).unwrap();
+            cv.unique_keys();
+            cv.identifier_slot();
+        }
+        sv.slot_views().unwrap().iter().for_each(touch);
+        let person = sv.get_class(&Identifier::new("Person"), &conv).unwrap();
+        let knows = sv.get_slot(&Identifier::new("knows"), &conv).unwrap();
+        knows.iter().for_each(touch);
+        let standalone = SlotView::new(
+            "friend".to_string(),
+            vec![serde_yml::from_str::<SlotDefinition>("name: friend\nrange: Person").unwrap()],
+            "https://example.org/lifetime",
+            &sv,
+        );
+        assert_eq!(range_class_name(&standalone).as_deref(), Some("Person"));
+
+        drop((sv, person, knows, standalone));
+        assert!(index.upgrade().is_none(), "schema index leaked");
+        assert!(data.upgrade().is_none(), "schema data leaked");
+    }
+
+    /// A view handed out keeps its schema alive, and so does a slot cloned
+    /// out of it; the schema is freed once the last of them goes.
+    #[test]
+    fn views_outlive_their_schema_view() {
+        let sv = schema_view();
+        let index = Arc::downgrade(&sv.index);
+        let conv = sv.converter();
+        let employee = sv
+            .get_class(&Identifier::new("Employee"), &conv)
+            .unwrap()
+            .unwrap();
+        drop((sv, conv));
+
+        assert_eq!(
+            range_class_name(slot_named(&employee, "knows")).as_deref(),
+            Some("Employee")
+        );
+        assert_eq!(
+            slot_named(&employee, "status")
+                .get_range_enum()
+                .map(|e| e.name().to_string())
+                .as_deref(),
+            Some("Status")
+        );
+        let person = employee.parent_class().unwrap().unwrap();
+        assert_eq!(person.name(), "Person");
+        let descendants: Vec<String> = person
+            .get_descendants(true, false)
+            .unwrap()
+            .iter()
+            .map(|cv| cv.name().to_string())
+            .collect();
+        assert_eq!(descendants, vec!["Employee".to_string()]);
+        assert_eq!(
+            range_class_name(slot_named(&person, "knows")).as_deref(),
+            Some("Person")
+        );
+
+        let knows = slot_named(&employee, "knows").clone();
+        drop((employee, person));
+        assert!(index.upgrade().is_some(), "a cloned slot keeps the schema");
+        let target = knows.get_range_class().unwrap();
+        assert_eq!(target.name(), "Employee");
+        assert!(target.slots().iter().any(|s| s.name == "nickname"));
+
+        drop((knows, target));
+        assert!(index.upgrade().is_none(), "schema index leaked");
+    }
 }
