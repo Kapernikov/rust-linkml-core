@@ -8,7 +8,7 @@ meta_yaml = src/schemaview/tests/data/meta.yaml
 # To reproduce: apply these generator changes on top of linkml/main,
 # then run ./regen.sh. They need not be merged; naming them is enough.
 # Newest first:
-# 039f4deed fix(rustgen): use yaml_serde instead of the unmaintained serde_yml  (linkml/linkml branch fix/rustgen-yaml-serde, PR not yet opened)
+# 039f4deed fix(rustgen): use yaml_serde instead of the unmaintained serde_yml  (linkml/linkml#4344)
 # d577d8b40 Merge branch 'main' into fix/rustgen-orsubtype-base-variant  (linkml/linkml#3662)
 # e9756622f Merge branch 'main' into fix/rustgen-protected-name-serde  (linkml/linkml#3919)
 # 2f2383815 fix(rustgen): preserve LinkML slot name on the wire for escaped fields  (linkml/linkml#3919)
