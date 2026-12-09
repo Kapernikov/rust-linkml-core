@@ -663,13 +663,13 @@ impl SchemaView {
 
     /// Serialize this view into a YAML snapshot string.
     pub fn to_snapshot_yaml(&self) -> Result<String, SchemaViewError> {
-        serde_yml::to_string(&self.to_snapshot())
+        yaml_serde::to_string(&self.to_snapshot())
             .map_err(|e| SchemaViewError::Serialization(e.to_string()))
     }
 
     /// Deserialize a `SchemaView` from a YAML snapshot string.
     pub fn from_snapshot_yaml(data: &str) -> Result<Self, SchemaViewError> {
-        let snapshot: SchemaViewSnapshot = serde_yml::from_str(data)
+        let snapshot: SchemaViewSnapshot = yaml_serde::from_str(data)
             .map_err(|e| SchemaViewError::Deserialization(e.to_string()))?;
         SchemaView::from_snapshot(snapshot)
     }
@@ -828,7 +828,7 @@ impl SchemaView {
     /// use linkml_meta::SchemaDefinition;
     ///
     /// let mut sv = SchemaView::new();
-    /// let schema: SchemaDefinition = serde_yml::from_str(
+    /// let schema: SchemaDefinition = yaml_serde::from_str(
     ///     "id: https://example.org/schema\nname: ExampleSchema\n",
     /// )
     /// .unwrap();
@@ -1829,7 +1829,7 @@ classes:
 ";
 
     fn schema_view() -> SchemaView {
-        let schema: SchemaDefinition = serde_yml::from_str(SCHEMA).unwrap();
+        let schema: SchemaDefinition = yaml_serde::from_str(SCHEMA).unwrap();
         let mut sv = SchemaView::new();
         sv.add_schema(schema).unwrap();
         sv
@@ -1872,7 +1872,7 @@ classes:
         knows.iter().for_each(touch);
         let standalone = SlotView::new(
             "friend".to_string(),
-            vec![serde_yml::from_str::<SlotDefinition>("name: friend\nrange: Person").unwrap()],
+            vec![yaml_serde::from_str::<SlotDefinition>("name: friend\nrange: Person").unwrap()],
             "https://example.org/lifetime",
             &sv,
         );
