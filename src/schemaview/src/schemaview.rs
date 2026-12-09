@@ -1829,7 +1829,7 @@ classes:
 ";
 
     fn schema_view() -> SchemaView {
-        let schema: SchemaDefinition = serde_yml::from_str(SCHEMA).unwrap();
+        let schema: SchemaDefinition = yaml_serde::from_str(SCHEMA).unwrap();
         let mut sv = SchemaView::new();
         sv.add_schema(schema).unwrap();
         sv
@@ -1872,7 +1872,7 @@ classes:
         knows.iter().for_each(touch);
         let standalone = SlotView::new(
             "friend".to_string(),
-            vec![serde_yml::from_str::<SlotDefinition>("name: friend\nrange: Person").unwrap()],
+            vec![yaml_serde::from_str::<SlotDefinition>("name: friend\nrange: Person").unwrap()],
             "https://example.org/lifetime",
             &sv,
         );
