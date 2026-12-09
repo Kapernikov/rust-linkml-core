@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
 
@@ -5,7 +6,7 @@ use crate::converter::Converter;
 use linkml_meta::{ClassDefinition, SchemaDefinition, SlotDefinition, UniqueKey};
 
 use crate::identifier::{Identifier, IdentifierError};
-use crate::schemaview::{CanonicalIds, SchemaView, SchemaViewError};
+use crate::schemaview::{CanonicalIds, SchemaView, SchemaViewError, SvRef};
 use crate::slotview::SlotView;
 
 type DescendantsIndex = HashMap<(bool, bool), OnceLock<Vec<(String, String)>>>;
@@ -22,7 +23,6 @@ pub struct ClassViewData {
     pub class: ClassDefinition,
     pub slots: Vec<SlotView>,
     pub schema_uri: String,
-    pub sv: SchemaView,
     descendants_index: DescendantsIndex,
     slot_lookup: OnceLock<SlotLookup>,
     /// Memoised [`ClassView::unique_keys`]; see that method for why.
@@ -33,31 +33,19 @@ pub struct ClassViewData {
 // If we add mutable schema updates in the future, consider sharing live
 // state instead of storing copies here.
 
-impl ClassViewData {
-    pub fn new(
-        class: &ClassDefinition,
-        slots: Vec<SlotView>,
-        sv: &SchemaView,
-        schema_uri: &str,
-    ) -> Self {
-        ClassViewData {
-            class: class.clone(),
-            slots,
-            sv: sv.clone(),
-            schema_uri: schema_uri.to_string(),
-            descendants_index: HashMap::new(),
-            slot_lookup: OnceLock::new(),
-            unique_keys: OnceLock::new(),
-        }
-    }
-}
-
 /// Lightweight view over a LinkML class definition.
 ///
-/// Cloning this type is cheap because it only clones an internal `Arc` handle.
+/// Cloning this type is cheap because it only clones internal `Arc` handles.
+///
+/// A `ClassView` keeps its [`SchemaView`] alive, so it stays usable after the
+/// `SchemaView` it came from is dropped. The [`SlotView`]s borrowed from it
+/// (e.g. through [`slots`](Self::slots)) refer back to the schema weakly, which
+/// is safe because the borrow keeps this view alive; cloning one of them yields
+/// a slot view that keeps the schema alive on its own.
 #[derive(Clone)]
 pub struct ClassView {
     data: Arc<ClassViewData>,
+    sv: SvRef,
 }
 
 impl ClassView {
@@ -67,6 +55,20 @@ impl ClassView {
 
     pub fn schema_id(&self) -> &str {
         &self.data.schema_uri
+    }
+
+    /// The [`SchemaView`] this class was resolved from.
+    pub fn sv(&self) -> Cow<'_, SchemaView> {
+        self.sv.get()
+    }
+
+    /// A copy that refers to its schema weakly, for storing in a cache owned by
+    /// that schema (storing a strong copy there would be an `Arc` cycle).
+    pub(crate) fn downgrade(&self) -> ClassView {
+        ClassView {
+            data: self.data.clone(),
+            sv: self.sv.downgrade(),
+        }
     }
     pub fn new(
         class: &ClassDefinition,
@@ -181,13 +183,13 @@ impl ClassView {
         Ok(Self {
             data: Arc::new(ClassViewData {
                 class: class.clone(),
-                slots: acc.into_values().collect(),
+                slots: acc.values().map(SlotView::downgrade).collect(),
                 schema_uri: schema_uri.to_owned(),
-                sv: sv.clone(),
                 descendants_index: hm,
                 slot_lookup: OnceLock::new(),
                 unique_keys: OnceLock::new(),
             }),
+            sv: SvRef::from(sv),
         })
     }
 
@@ -215,7 +217,7 @@ impl ClassView {
         let idx = match id {
             Identifier::Name(name) => lookup.by_name.get(name).copied(),
             Identifier::Curie(_) | Identifier::Uri(_) => {
-                let conv = self.data.sv.converter_for_schema(&self.data.schema_uri)?;
+                let conv = self.sv().converter_for_schema(&self.data.schema_uri)?;
                 let target = id.to_uri(&conv).ok()?;
                 lookup.by_uri.get(&target.0).copied()
             }
@@ -235,8 +237,7 @@ impl ClassView {
             let canonical = match s.canonical_uri() {
                 Identifier::Uri(u) => Some(u.0),
                 other => self
-                    .data
-                    .sv
+                    .sv()
                     .converter_for_schema(&s.schema_uri)
                     .and_then(|conv| other.to_uri(&conv).ok())
                     .map(|u| u.0),
@@ -273,8 +274,7 @@ impl ClassView {
         expand: bool,
     ) -> Result<Identifier, IdentifierError> {
         if let Some(ids) = self
-            .data
-            .sv
+            .sv()
             .class_canonical_ids(&self.data.schema_uri, &self.data.class.name)
         {
             return self.cached_get_uri(ids, conv, native, expand);
@@ -318,16 +318,12 @@ impl ClassView {
         native: bool,
         expand: bool,
     ) -> Result<Identifier, IdentifierError> {
-        let schema = self
-            .data
-            .sv
-            .get_schema(&self.data.schema_uri)
-            .ok_or_else(|| {
-                IdentifierError::NameNotResolvable(format!(
-                    "cannot find schema for {}",
-                    self.data.schema_uri
-                ))
-            })?;
+        let schema = self.sv().get_schema(&self.data.schema_uri).ok_or_else(|| {
+            IdentifierError::NameNotResolvable(format!(
+                "cannot find schema for {}",
+                self.data.schema_uri
+            ))
+        })?;
         let default_prefix = schema.default_prefix.as_deref().unwrap_or(&schema.name);
         let base = if native || self.data.class.class_uri.is_none() {
             if self.data.class.name.contains(":") {
@@ -382,7 +378,7 @@ impl ClassView {
         conv: &Converter,
     ) -> Result<Identifier, IdentifierError> {
         if let Some(range) = &type_slot.range {
-            let slot_types = self.data.sv.type_ancestors(&Identifier::new(range), conv)?;
+            let slot_types = self.sv().type_ancestors(&Identifier::new(range), conv)?;
             if slot_types.iter().any(|t| t.to_string() == "uri") {
                 return self.get_uri(conv, false, true);
             } else if slot_types.iter().any(|t| t.to_string() == "uriorcurie") {
@@ -414,7 +410,7 @@ impl ClassView {
         vals.retain(|v| seen.insert(v.to_string()));
 
         if let Some(range) = &type_slot.range {
-            let slot_types = self.data.sv.type_ancestors(&Identifier::new(range), conv)?;
+            let slot_types = self.sv().type_ancestors(&Identifier::new(range), conv)?;
             if slot_types
                 .iter()
                 .any(|t| t.to_string() == "uri" || t.to_string() == "uriorcurie")
@@ -431,18 +427,16 @@ impl ClassView {
     /// `class_uri` declarations when available.
     pub fn canonical_uri(&self) -> Identifier {
         if let Some(ids) = self
-            .data
-            .sv
+            .sv()
             .class_canonical_ids(&self.data.schema_uri, &self.data.class.name)
         {
             return ids.canonical_uri();
         }
 
         let fallback = self
-            .data
-            .sv
+            .sv()
             .get_uri(&self.data.schema_uri, &self.data.class.name);
-        if let Some(conv) = self.data.sv.converter_for_schema(&self.data.schema_uri) {
+        if let Some(conv) = self.sv().converter_for_schema(&self.data.schema_uri) {
             if let Ok(uri) = fallback.to_uri(&conv) {
                 return Identifier::Uri(uri);
             }
@@ -488,12 +482,10 @@ impl ClassView {
         result: &mut Vec<(String, String)>,
     ) -> Result<(), SchemaViewError> {
         let conv = self
-            .data
-            .sv
+            .sv()
             .converter_for_schema(schema_uri)
             .ok_or(SchemaViewError::NotFound)?;
-        self.data
-            .sv
+        self.sv()
             .with_schema_definitions(|schemas| -> Result<(), SchemaViewError> {
                 for schema in schemas.values() {
                     if let Some(classes) = &schema.classes {
@@ -504,8 +496,8 @@ impl ClassView {
                                     if parent == class_name {
                                         is_descendant = true;
                                     }
-                                } else if self.data.sv.identifier_equals(
-                                    &self.data.sv.get_uri(&schema.id, parent),
+                                } else if self.sv().identifier_equals(
+                                    &self.sv().get_uri(&schema.id, parent),
                                     class_uri,
                                     &conv,
                                 )? {
@@ -515,8 +507,8 @@ impl ClassView {
                             if !is_descendant && include_mixins {
                                 if let Some(mixins) = &cls_def.mixins {
                                     for mixin in mixins {
-                                        if self.data.sv.identifier_equals(
-                                            &self.data.sv.get_uri(&schema.id, mixin),
+                                        if self.sv().identifier_equals(
+                                            &self.sv().get_uri(&schema.id, mixin),
                                             class_uri,
                                             &conv,
                                         )? {
@@ -535,7 +527,7 @@ impl ClassView {
                                             recurse,
                                             include_mixins,
                                             &schema.id,
-                                            &self.data.sv.get_uri(&schema.id, cls_name),
+                                            &self.sv().get_uri(&schema.id, cls_name),
                                             cls_name,
                                             result,
                                         )?;
@@ -587,8 +579,7 @@ impl ClassView {
         };
         idx.iter()
             .map(|(schema_uri, class_name)| {
-                self.data
-                    .sv
+                self.sv()
                     .get_class_by_schema(schema_uri, class_name)
                     .and_then(|opt| opt.ok_or(SchemaViewError::NotFound))
             })
@@ -597,12 +588,12 @@ impl ClassView {
 
     /// Returns the `is_a` parent class, or `None` if this is a root class.
     pub fn parent_class(&self) -> Result<Option<ClassView>, SchemaViewError> {
-        let conv = match self.data.sv.converter_for_schema(&self.data.schema_uri) {
+        let conv = match self.sv().converter_for_schema(&self.data.schema_uri) {
             Some(c) => c,
             None => return Err(SchemaViewError::NotFound),
         };
         match &self.data.class.is_a {
-            Some(parent) => self.data.sv.get_class(&Identifier::new(parent), &conv),
+            Some(parent) => self.sv().get_class(&Identifier::new(parent), &conv),
             None => Ok(None),
         }
     }
@@ -617,13 +608,12 @@ impl ClassView {
             return Ok(Vec::new());
         };
         let conv = self
-            .data
-            .sv
+            .sv()
             .converter_for_schema(&self.data.schema_uri)
             .ok_or(SchemaViewError::NotFound)?;
         let mut out = Vec::with_capacity(mixins.len());
         for mixin in mixins {
-            if let Some(cv) = self.data.sv.get_class(&Identifier::new(mixin), &conv)? {
+            if let Some(cv) = self.sv().get_class(&Identifier::new(mixin), &conv)? {
                 out.push(cv);
             }
         }
@@ -687,10 +677,10 @@ impl ClassView {
                     queue.push_back(parent);
                 }
                 if let Some(mixins) = &cv.data.class.mixins {
-                    if let Some(conv) = cv.data.sv.converter_for_schema(&cv.data.schema_uri) {
+                    if let Some(conv) = cv.sv().converter_for_schema(&cv.data.schema_uri) {
                         for mixin in mixins {
                             if let Ok(Some(mixin_view)) =
-                                cv.data.sv.get_class(&Identifier::new(mixin), &conv)
+                                cv.sv().get_class(&Identifier::new(mixin), &conv)
                             {
                                 queue.push_back(mixin_view);
                             }
@@ -750,15 +740,14 @@ impl ClassView {
             if include_mixins {
                 if let Some(mixins) = &current.data.class.mixins {
                     let conv = current
-                        .data
-                        .sv
+                        .sv()
                         .converter_for_schema(&current.data.schema_uri)
                         .ok_or_else(|| {
                             SchemaViewError::NoConverterForSchema(current.data.schema_uri.clone())
                         })?;
                     for mixin in mixins {
                         if let Some(mixin_view) =
-                            current.data.sv.get_class(&Identifier::new(mixin), &conv)?
+                            current.sv().get_class(&Identifier::new(mixin), &conv)?
                         {
                             collect_recursive(&mixin_view, depth + 1, include_mixins, acc)?;
                         }
@@ -783,9 +772,9 @@ impl ClassView {
             return Ok(None);
         }
 
-        let reference_sv = &class_views[0].data.sv;
+        let reference_sv = class_views[0].sv();
         for cv in class_views.iter().skip(1) {
-            if !reference_sv.is_same(&cv.data.sv) {
+            if !reference_sv.is_same(&cv.sv()) {
                 return Err(SchemaViewError::SchemaViewMismatch);
             }
         }

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
@@ -5,7 +6,7 @@ use linkml_meta::{EnumDefinition, PermissibleValue};
 
 use crate::converter::Converter;
 use crate::identifier::Identifier;
-use crate::schemaview::{SchemaView, SchemaViewError};
+use crate::schemaview::{SchemaView, SchemaViewError, SvRef};
 
 /// What `gen-owl` puts between an enum's IRI and a permissible value's code
 /// when the value has no `meaning` to be identified by — its
@@ -64,15 +65,13 @@ pub fn encode_path_part(s: &str) -> String {
 pub struct EnumViewData {
     pub enum_def: EnumDefinition,
     pub schema_uri: String,
-    pub sv: SchemaView,
     cached_pv_keys: OnceLock<Vec<String>>,
 }
 
 impl EnumViewData {
-    pub fn new(enum_def: &EnumDefinition, sv: &SchemaView, schema_uri: &str) -> Self {
+    pub fn new(enum_def: &EnumDefinition, schema_uri: &str) -> Self {
         EnumViewData {
             enum_def: enum_def.clone(),
-            sv: sv.clone(),
             schema_uri: schema_uri.to_string(),
             cached_pv_keys: OnceLock::new(),
         }
@@ -84,16 +83,33 @@ impl EnumViewData {
 
 /// Lightweight view over a LinkML enum definition.
 ///
-/// Cloning this type is cheap because it only clones an internal `Arc` handle.
+/// Cloning this type is cheap because it only clones internal `Arc` handles.
+/// An `EnumView` keeps its [`SchemaView`] alive.
 #[derive(Clone)]
 pub struct EnumView {
     data: Arc<EnumViewData>,
+    sv: SvRef,
 }
 
 impl EnumView {
     pub fn new(enum_def: &EnumDefinition, sv: &SchemaView, schema_uri: &str) -> Self {
         EnumView {
-            data: Arc::new(EnumViewData::new(enum_def, sv, schema_uri)),
+            data: Arc::new(EnumViewData::new(enum_def, schema_uri)),
+            sv: SvRef::from(sv),
+        }
+    }
+
+    /// The [`SchemaView`] this enum was resolved from.
+    pub fn sv(&self) -> Cow<'_, SchemaView> {
+        self.sv.get()
+    }
+
+    /// A copy that refers to its schema weakly, for storing in a cache owned by
+    /// that schema (storing a strong copy there would be an `Arc` cycle).
+    pub(crate) fn downgrade(&self) -> EnumView {
+        EnumView {
+            data: self.data.clone(),
+            sv: self.sv.downgrade(),
         }
     }
 
@@ -113,8 +129,7 @@ impl EnumView {
     /// declarations when available.
     pub fn canonical_uri(&self) -> Identifier {
         if let Some(ids) = self
-            .data
-            .sv
+            .sv()
             .enum_canonical_ids(&self.data.schema_uri, &self.data.enum_def.name)
         {
             return ids.canonical_uri();
@@ -122,7 +137,7 @@ impl EnumView {
 
         if let Some(explicit_uri) = &self.data.enum_def.enum_uri {
             let id = Identifier::new(explicit_uri);
-            if let Some(conv) = self.data.sv.converter_for_schema(&self.data.schema_uri) {
+            if let Some(conv) = self.sv().converter_for_schema(&self.data.schema_uri) {
                 if let Ok(uri) = id.to_uri(&conv) {
                     return Identifier::Uri(uri);
                 }
@@ -131,10 +146,9 @@ impl EnumView {
         }
 
         let fallback = self
-            .data
-            .sv
+            .sv()
             .get_uri(&self.data.schema_uri, &self.data.enum_def.name);
-        if let Some(conv) = self.data.sv.converter_for_schema(&self.data.schema_uri) {
+        if let Some(conv) = self.sv().converter_for_schema(&self.data.schema_uri) {
             if let Ok(uri) = fallback.to_uri(&conv) {
                 return Identifier::Uri(uri);
             }
@@ -155,7 +169,7 @@ impl EnumView {
             // Basic inheritance: merge permissible values from inherited enums by name.
             if let Some(inherits) = &self.data.enum_def.inherits {
                 for e in inherits {
-                    if let Some(def) = self.data.sv.get_enum_definition(&Identifier::new(e)) {
+                    if let Some(def) = self.sv().get_enum_definition(&Identifier::new(e)) {
                         if let Some(pv_map) = def.permissible_values {
                             for k in pv_map.keys() {
                                 keys.insert(k.clone());

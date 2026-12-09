@@ -62,7 +62,7 @@ pub(crate) fn canonical_identity_component(raw: &str, slot: &SlotView) -> String
     if !slot.is_range_iri() {
         return raw.to_string();
     }
-    let Some(conv) = slot.sv.converter_for_schema(slot.schema_id()) else {
+    let Some(conv) = slot.sv().converter_for_schema(slot.schema_id()) else {
         return raw.to_string();
     };
     match Identifier::new(raw).to_uri(&conv) {
