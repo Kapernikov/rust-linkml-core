@@ -1,6 +1,9 @@
 //! `ClassView::slots()` comes back in the order Python's
 //! `SchemaView.class_slots` gives, every time. The expected lists are what
-//! linkml-runtime (Python) returns for `data/slot_order.yaml`.
+//! linkml-runtime (Python) returns for `data/slot_order.yaml`, except that
+//! several attributes of one class come sorted by name (`aa` before `zz`;
+//! Python keeps declaration order, `zz` first), because linkml_meta reads
+//! `attributes` into a HashMap.
 
 use linkml_schemaview::identifier::{converter_from_schema, Identifier};
 use linkml_schemaview::io::from_yaml;
@@ -26,7 +29,7 @@ fn class_slots_follow_python_order() {
         (
             "Child",
             vec![
-                "s3", "s1", "s2", "zz", "m1", "p2", "p1", "pa", "n1", "g1", "ga",
+                "s3", "s1", "s2", "aa", "zz", "m1", "p2", "p1", "pa", "n1", "g1", "ga",
             ],
         ),
         ("Parent", vec!["p2", "p1", "pa", "n1", "g1", "ga"]),

@@ -37,6 +37,7 @@ classes:
     slots: [s3, s1, s2]
     attributes:
       zz: {}
+      aa: {}
     slot_usage:
       p1:
         required: true
