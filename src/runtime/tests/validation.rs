@@ -338,3 +338,78 @@ fn exact_cardinality_violation_when_multiple() {
             && d.subject.last().map(|p| p == "ids").unwrap_or(false)
     }));
 }
+
+/// The value's JSON type must fit a type range, as JSON Schema's `type` and
+/// `format` check it in the Python validator. Checked both with `linkml:types`
+/// loaded (ranges resolve to XSD datatypes) and without (builtin type names).
+#[test]
+fn scalar_values_must_fit_their_type_range() {
+    let schema = from_yaml(Path::new(&info_path("scalar_types_schema.yaml"))).unwrap();
+    let types = from_yaml(Path::new(&info_path("types.yaml"))).unwrap();
+    for with_types in [true, false] {
+        let mut sv = SchemaView::new();
+        sv.add_schema(schema.clone()).unwrap();
+        if with_types {
+            sv.add_schema(types.clone()).unwrap();
+        }
+        let conv = converter_from_schema(&schema);
+        let thing = class_by_name(&sv, &conv, "Thing");
+        let issues = |slot: &str, value: serde_json::Value| -> Vec<String> {
+            let mut doc = serde_json::json!({ "id": "ex:1" });
+            doc[slot] = value;
+            linkml_runtime::load_json_str(&doc.to_string(), &sv, &thing, &conv)
+                .unwrap()
+                .validation_issues
+                .into_iter()
+                .filter(|d| {
+                    d.severity.is_error()
+                        && matches!(d.problem_type, ValidationProblemType::SlotRangeViolation)
+                })
+                .map(|d| d.detail)
+                .collect()
+        };
+        let good = [
+            ("label", serde_json::json!("x")),
+            ("count", serde_json::json!(3)),
+            ("count", serde_json::json!(3.0)),
+            ("price", serde_json::json!(18)),
+            ("price", serde_json::json!(14.4)),
+            ("ratio", serde_json::json!(0.25)),
+            ("active", serde_json::json!(false)),
+            ("born", serde_json::json!("1996-02-29")),
+            ("seen", serde_json::json!("1996-07-04T10:30:00")),
+            ("seen", serde_json::json!("1996-07-04T10:30:00.5+02:00")),
+            ("opens", serde_json::json!("09:00:00Z")),
+            ("homepage", serde_json::json!("https://example.org/")),
+            ("loose", serde_json::json!(42)),
+        ];
+        for (slot, value) in good {
+            let found = issues(slot, value.clone());
+            assert!(
+                found.is_empty(),
+                "{slot} = {value} (types: {with_types}): {found:?}"
+            );
+        }
+        let bad = [
+            ("label", serde_json::json!(5)),
+            ("count", serde_json::json!("3")),
+            ("count", serde_json::json!(30.5)),
+            ("price", serde_json::json!("cheap")),
+            ("ratio", serde_json::json!(true)),
+            ("active", serde_json::json!("yes")),
+            ("born", serde_json::json!("7/4/1996")),
+            ("born", serde_json::json!("1997-02-29")),
+            ("seen", serde_json::json!("1996-07-04")),
+            ("opens", serde_json::json!("9:00")),
+            ("homepage", serde_json::json!(1)),
+        ];
+        for (slot, value) in bad {
+            let found = issues(slot, value.clone());
+            assert_eq!(
+                found.len(),
+                1,
+                "{slot} = {value} (types: {with_types}): {found:?}"
+            );
+        }
+    }
+}
