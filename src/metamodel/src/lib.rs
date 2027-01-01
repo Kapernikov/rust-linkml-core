@@ -16075,15 +16075,6 @@ fn overwrite_except_none<T>(left: &mut Option<T>, right: Option<T>) {
     }
 }
 
-/// Merge two `IndexMap`s per-key: `right` wins on a key conflict and keys only
-/// present on `left` are preserved (in their original position).
-fn map_overwrite<K: std::cmp::Eq + std::hash::Hash, V>(
-    left: &mut IndexMap<K, V>,
-    right: IndexMap<K, V>,
-) {
-    left.extend(right);
-}
-
 /// Merge two `Option<IndexMap<K, V>>`s per-key: `right` wins on a key conflict,
 /// keys only present on `left` are preserved, and `None` on `right` is a no-op.
 fn option_map_overwrite<K: std::cmp::Eq + std::hash::Hash, V>(

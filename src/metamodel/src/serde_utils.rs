@@ -8,11 +8,81 @@ use pyo3::types::{PyAny, PyDict, PyList, PyTuple};
 use serde::de::Error;
 #[cfg(feature = "serde")]
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize, Serializer};
+#[cfg(all(feature = "serde", feature = "pyo3"))]
+use serde_yml::Mapping;
 #[cfg(feature = "serde")]
 // `serde_yml::Value` is the buffer for every path below: its mappings keep
 // insertion order, so declaration order survives buffering (a `serde_value::Value`
 // sorts its maps).
-use serde_yml::{to_value, Mapping, Value};
+use serde_yml::{to_value, Value};
+
+#[cfg(feature = "serde")]
+/// Buffers input as a `serde_yml::Value` like `Value::deserialize`, but a repeated
+/// mapping key does not fail: the last value wins and the key keeps the position
+/// of its first occurrence (PyYAML / `IndexMap::insert` semantics). Applies at every
+/// nesting level of the buffered value.
+struct LastWins(Value);
+
+#[cfg(feature = "serde")]
+impl<'de> Deserialize<'de> for LastWins {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        use serde::de::{EnumAccess, MapAccess, SeqAccess, Visitor};
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = LastWins;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any YAML value")
+            }
+            fn visit_bool<E: Error>(self, v: bool) -> Result<LastWins, E> {
+                Ok(LastWins(Value::Bool(v)))
+            }
+            fn visit_i64<E: Error>(self, v: i64) -> Result<LastWins, E> {
+                Ok(LastWins(Value::Number(v.into())))
+            }
+            fn visit_u64<E: Error>(self, v: u64) -> Result<LastWins, E> {
+                Ok(LastWins(Value::Number(v.into())))
+            }
+            fn visit_f64<E: Error>(self, v: f64) -> Result<LastWins, E> {
+                Ok(LastWins(Value::Number(v.into())))
+            }
+            fn visit_str<E: Error>(self, v: &str) -> Result<LastWins, E> {
+                Ok(LastWins(Value::String(v.to_owned())))
+            }
+            fn visit_string<E: Error>(self, v: String) -> Result<LastWins, E> {
+                Ok(LastWins(Value::String(v)))
+            }
+            fn visit_unit<E: Error>(self) -> Result<LastWins, E> {
+                Ok(LastWins(Value::Null))
+            }
+            fn visit_none<E: Error>(self) -> Result<LastWins, E> {
+                Ok(LastWins(Value::Null))
+            }
+            fn visit_some<D2: Deserializer<'de>>(self, d: D2) -> Result<LastWins, D2::Error> {
+                LastWins::deserialize(d)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<LastWins, A::Error> {
+                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(4096));
+                while let Some(LastWins(v)) = seq.next_element()? {
+                    out.push(v);
+                }
+                Ok(LastWins(Value::Sequence(out)))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<LastWins, A::Error> {
+                let mut out = serde_yml::Mapping::new();
+                while let Some((LastWins(k), LastWins(v))) = map.next_entry()? {
+                    out.insert(k, v);
+                }
+                Ok(LastWins(Value::Mapping(out)))
+            }
+            // Tagged values are rare; defer to the stock `Value` handling.
+            fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<LastWins, A::Error> {
+                Value::deserialize(serde::de::value::EnumAccessDeserializer::new(data))
+                    .map(LastWins)
+            }
+        }
+        de.deserialize_any(V)
+    }
+}
 
 #[cfg(feature = "serde")]
 pub trait InlinedPair: Sized {
@@ -73,10 +143,10 @@ where
     D: Deserializer<'de>,
     T: InlinedPair,
 {
-    let raw: IndexMap<T::Key, Value> = IndexMap::deserialize(de)?;
+    let raw: IndexMap<T::Key, LastWins> = IndexMap::deserialize(de)?;
     raw.into_iter()
         .map(|(k, v)| {
-            let obj = T::from_pair_mapping(k.clone(), v).map_err(D::Error::custom)?;
+            let obj = T::from_pair_mapping(k.clone(), v.0).map_err(D::Error::custom)?;
             Ok(obj)
         })
         .collect()
@@ -89,7 +159,7 @@ where
     T: InlinedPair + Deserialize<'de>,
 {
     // Parse into a generic AST once
-    let ast: Value = Value::deserialize(de)?;
+    let ast: Value = LastWins::deserialize(de)?.0;
 
     match ast {
         // ---------- { key : value } form ----------
@@ -139,7 +209,7 @@ where
     D: Deserializer<'de>,
     T: InlinedPair + Deserialize<'de>,
 {
-    let ast: Value = Value::deserialize(de)?;
+    let ast: Value = LastWins::deserialize(de)?.0;
     match ast {
         Value::Null => Ok(None),
         Value::Mapping(_) | Value::Sequence(_) => {
@@ -157,7 +227,7 @@ where
     D: Deserializer<'de>,
     T: InlinedPair + Deserialize<'de>,
 {
-    let ast: Value = Value::deserialize(de)?;
+    let ast: Value = LastWins::deserialize(de)?.0;
     match ast {
         Value::Null => Ok(None),
         Value::Mapping(_) => {
@@ -183,7 +253,7 @@ where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
-    let ast: Value = Value::deserialize(deserializer)?;
+    let ast: Value = LastWins::deserialize(deserializer)?.0;
     match ast {
         Value::Sequence(seq) => seq
             .into_iter()
@@ -204,7 +274,7 @@ where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
-    let ast: Value = Value::deserialize(deserializer)?;
+    let ast: Value = LastWins::deserialize(deserializer)?.0;
     match ast {
         Value::Null => Ok(None),
         _ => {
