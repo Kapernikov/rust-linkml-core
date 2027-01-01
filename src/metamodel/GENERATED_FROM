@@ -1,13 +1,14 @@
 # Provenance of the generated linkml_meta crate. Written by regen.sh.
 # Do not edit by hand.
 generator_repo = unknown
-generator_revision = ca0d0f876620d1f355948848eb8636cfd1c38386
-generator_describe = v1.11.1-465-gca0d0f87
+generator_revision = abdc6dd50f93bd8d70e465a7dff9dd4517a7afbb
+generator_describe = v1.11.1-466-gabdc6dd5
 meta_yaml = src/schemaview/tests/data/meta.yaml
 
 # To reproduce: apply these generator changes on top of linkml/main,
 # then run ./regen.sh. They need not be merged; naming them is enough.
 # Newest first:
+# abdc6dd5 fix(rustgen): stop importing serde::de::IntoDeserializer into generated lib.rs  (no PR found on linkml/linkml)
 # ca0d0f87 fix(rustgen): preserve declaration order of inlined-dict maps  (no PR found on linkml/linkml)
 # 95373c89 feat(rustgen): target PyO3 0.29 and pyo3-stub-gen 0.23  (no PR found on linkml/linkml)
 # 91dbb027 fix(rustgen): preserve LinkML slot name on the wire for escaped fields  (no PR found on linkml/linkml)

@@ -17,7 +17,7 @@ use pyo3_stub_gen::{
     define_stub_info_gatherer, derive::gen_stub_pyclass, derive::gen_stub_pymethods,
 };
 #[cfg(feature = "serde")]
-use serde::{de::IntoDeserializer, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 #[cfg(feature = "serde")]
 use serde_path_to_error;
 use serde_value;
