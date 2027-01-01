@@ -204,13 +204,11 @@ impl ClassView {
             }
             let mut order: Vec<String> = Vec::new();
             for ancestor in &ancestors {
-                // `attributes` is a HashMap in linkml_meta, so their
-                // declaration order is gone by now; sort them so the order
-                // is at least the same every time.
-                let mut attributes: Vec<&String> =
-                    ancestor.attributes.iter().flat_map(|a| a.keys()).collect();
-                attributes.sort();
-                let names = ancestor.slots.iter().flatten().chain(attributes);
+                let names = ancestor
+                    .slots
+                    .iter()
+                    .flatten()
+                    .chain(ancestor.attributes.iter().flat_map(|a| a.keys()));
                 for name in names {
                     if !order.contains(name) {
                         order.push(name.clone());

@@ -901,6 +901,8 @@ checksum = "d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.1",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -1031,6 +1033,7 @@ name = "linkml_meta"
 version = "0.0.0"
 dependencies = [
  "chrono",
+ "indexmap",
  "merge",
  "pyo3",
  "pyo3-stub-gen",
@@ -1635,6 +1638,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "700d18fa267b73b9b521fd7e13580e2f446916f176cacee1ab63fcc8191f1655"
 dependencies = [
  "chrono",
+ "indexmap",
  "libc",
  "once_cell",
  "portable-atomic",

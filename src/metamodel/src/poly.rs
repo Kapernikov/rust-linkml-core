@@ -20,7 +20,7 @@ pub trait Extension {
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, ExtensionOrSubtype>>;
     // fn extensions_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,ExtensionOrSubtype>>;
-    // fn set_extensions<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<Extension>;
+    // fn set_extensions<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<Extension>;
 }
 
 impl Extension for crate::Extension {
@@ -78,7 +78,7 @@ pub trait Extensible {
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, ExtensionOrSubtype>>;
     // fn extensions_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,ExtensionOrSubtype>>;
-    // fn set_extensions<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<Extension>;
+    // fn set_extensions<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<Extension>;
 }
 
 impl Extensible for crate::Extensible {
@@ -323,7 +323,7 @@ pub trait Annotatable {
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::Annotation>>;
     // fn annotations_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::Annotation>>;
-    // fn set_annotations<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<Annotation>;
+    // fn set_annotations<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<Annotation>;
 }
 
 impl Annotatable for crate::Annotatable {
@@ -649,7 +649,7 @@ pub trait CommonMetadata {
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::AltDescription>>;
     // fn alt_descriptions_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::AltDescription>>;
-    // fn set_alt_descriptions<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<AltDescription>;
+    // fn set_alt_descriptions<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<AltDescription>;
 
     fn title<'a>(&'a self) -> Option<&'a str>;
     // fn title_mut(&mut self) -> &mut Option<&'a str>;
@@ -5505,7 +5505,7 @@ pub trait Element: Extensible + Annotatable + CommonMetadata {
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::LocalName>>;
     // fn local_names_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::LocalName>>;
-    // fn set_local_names<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<LocalName>;
+    // fn set_local_names<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<LocalName>;
 
     fn conforms_to<'a>(&'a self) -> Option<&'a str>;
     // fn conforms_to_mut(&mut self) -> &mut Option<&'a str>;
@@ -5917,7 +5917,7 @@ pub trait SchemaDefinition: Element {
 
     fn prefixes<'a>(&'a self) -> Option<impl poly_containers::MapRef<'a, String, crate::Prefix>>;
     // fn prefixes_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::Prefix>>;
-    // fn set_prefixes<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<Prefix>;
+    // fn set_prefixes<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<Prefix>;
 
     fn emit_prefixes<'a>(&'a self) -> Option<impl poly_containers::SeqRef<'a, crate::ncname>>;
     // fn emit_prefixes_mut(&mut self) -> &mut Option<impl poly_containers::SeqRef<'a, crate::ncname>>;
@@ -5939,31 +5939,31 @@ pub trait SchemaDefinition: Element {
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::SubsetDefinition>>;
     // fn subsets_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::SubsetDefinition>>;
-    // fn set_subsets<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<SubsetDefinition>;
+    // fn set_subsets<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<SubsetDefinition>;
 
     fn types<'a>(
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::TypeDefinition>>;
     // fn types_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::TypeDefinition>>;
-    // fn set_types<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<TypeDefinition>;
+    // fn set_types<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<TypeDefinition>;
 
     fn enums<'a>(
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::EnumDefinition>>;
     // fn enums_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::EnumDefinition>>;
-    // fn set_enums<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<EnumDefinition>;
+    // fn set_enums<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<EnumDefinition>;
 
     fn slot_definitions<'a>(
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::SlotDefinition>>;
     // fn slot_definitions_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::SlotDefinition>>;
-    // fn set_slot_definitions<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<SlotDefinition>;
+    // fn set_slot_definitions<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<SlotDefinition>;
 
     fn classes<'a>(
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::ClassDefinition>>;
     // fn classes_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::ClassDefinition>>;
-    // fn set_classes<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<ClassDefinition>;
+    // fn set_classes<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<ClassDefinition>;
 
     fn metamodel_version<'a>(&'a self) -> Option<&'a str>;
     // fn metamodel_version_mut(&mut self) -> &mut Option<&'a str>;
@@ -5991,7 +5991,7 @@ pub trait SchemaDefinition: Element {
 
     fn settings<'a>(&'a self) -> Option<impl poly_containers::MapRef<'a, String, crate::Setting>>;
     // fn settings_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::Setting>>;
-    // fn set_settings<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<Setting>;
+    // fn set_settings<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<Setting>;
 
     fn bindings<'a>(&'a self) -> Option<impl poly_containers::SeqRef<'a, crate::EnumBinding>>;
     // fn bindings_mut(&mut self) -> &mut Option<impl poly_containers::SeqRef<'a, crate::EnumBinding>>;
@@ -6815,7 +6815,7 @@ pub trait EnumExpression: Expression {
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::PermissibleValue>>;
     // fn permissible_values_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::PermissibleValue>>;
-    // fn set_permissible_values<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<PermissibleValue>;
+    // fn set_permissible_values<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<PermissibleValue>;
 
     fn include<'a>(
         &'a self,
@@ -7982,7 +7982,7 @@ pub trait SlotDefinition: Definition + SlotExpression {
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::TypeMapping>>;
     // fn type_mappings_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::TypeMapping>>;
-    // fn set_type_mappings<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<TypeMapping>;
+    // fn set_type_mappings<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<TypeMapping>;
 }
 
 impl SlotDefinition for crate::SlotDefinition {
@@ -8130,7 +8130,7 @@ pub trait ClassExpression {
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::SlotDefinition>>;
     // fn slot_conditions_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::SlotDefinition>>;
-    // fn set_slot_conditions<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<SlotDefinition>;
+    // fn set_slot_conditions<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<SlotDefinition>;
 }
 
 impl ClassExpression for crate::ClassExpression {
@@ -8323,13 +8323,13 @@ pub trait ClassDefinition: Definition + ClassExpression {
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::SlotDefinition>>;
     // fn slot_usage_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::SlotDefinition>>;
-    // fn set_slot_usage<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<SlotDefinition>;
+    // fn set_slot_usage<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<SlotDefinition>;
 
     fn attributes<'a>(
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::SlotDefinition>>;
     // fn attributes_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::SlotDefinition>>;
-    // fn set_attributes<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<SlotDefinition>;
+    // fn set_attributes<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<SlotDefinition>;
 
     fn class_uri<'a>(&'a self) -> Option<&'a crate::uriorcurie>;
     // fn class_uri_mut(&mut self) -> &mut Option<&'a crate::uriorcurie>;
@@ -8355,7 +8355,7 @@ pub trait ClassDefinition: Definition + ClassExpression {
         &'a self,
     ) -> Option<impl poly_containers::MapRef<'a, String, crate::UniqueKey>>;
     // fn unique_keys_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::UniqueKey>>;
-    // fn set_unique_keys<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<UniqueKey>;
+    // fn set_unique_keys<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<UniqueKey>;
 
     fn rules<'a>(&'a self) -> Option<impl poly_containers::SeqRef<'a, crate::ClassRule>>;
     // fn rules_mut(&mut self) -> &mut Option<impl poly_containers::SeqRef<'a, crate::ClassRule>>;
@@ -8626,7 +8626,7 @@ pub trait ImportExpression: Extensible + Annotatable + CommonMetadata {
     fn import_map<'a>(&'a self)
         -> Option<impl poly_containers::MapRef<'a, String, crate::Setting>>;
     // fn import_map_mut(&mut self) -> &mut Option<impl poly_containers::MapRef<'a, String,crate::Setting>>;
-    // fn set_import_map<E>(&mut self, value: Option<&HashMap<String, E>>) where E: Into<Setting>;
+    // fn set_import_map<E>(&mut self, value: Option<&IndexMap<String, E>>) where E: Into<Setting>;
 }
 
 impl ImportExpression for crate::ImportExpression {

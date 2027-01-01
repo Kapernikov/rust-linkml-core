@@ -1,3 +1,5 @@
+#[cfg(feature = "serde")]
+use indexmap::IndexMap;
 #[cfg(all(feature = "serde", feature = "pyo3"))]
 use pyo3::prelude::*;
 #[cfg(all(feature = "serde", feature = "pyo3"))]
@@ -5,14 +7,82 @@ use pyo3::types::{PyAny, PyDict, PyList, PyTuple};
 #[cfg(feature = "serde")]
 use serde::de::Error;
 #[cfg(feature = "serde")]
-use serde::{
-    de::{DeserializeOwned, IntoDeserializer},
-    Deserialize, Deserializer, Serialize, Serializer,
-};
+use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize, Serializer};
+#[cfg(all(feature = "serde", feature = "pyo3"))]
+use serde_yml::Mapping;
 #[cfg(feature = "serde")]
-use serde_value::{to_value, Value, ValueDeserializer};
+// `serde_yml::Value` is the buffer for every path below: its mappings keep
+// insertion order, so declaration order survives buffering (a `serde_value::Value`
+// sorts its maps).
+use serde_yml::{to_value, Value};
+
 #[cfg(feature = "serde")]
-use std::collections::{BTreeMap, HashMap};
+/// Buffers input as a `serde_yml::Value` like `Value::deserialize`, but a repeated
+/// mapping key does not fail: the last value wins and the key keeps the position
+/// of its first occurrence (PyYAML / `IndexMap::insert` semantics). Applies at every
+/// nesting level of the buffered value.
+struct LastWins(Value);
+
+#[cfg(feature = "serde")]
+impl<'de> Deserialize<'de> for LastWins {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        use serde::de::{EnumAccess, MapAccess, SeqAccess, Visitor};
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = LastWins;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any YAML value")
+            }
+            fn visit_bool<E: Error>(self, v: bool) -> Result<LastWins, E> {
+                Ok(LastWins(Value::Bool(v)))
+            }
+            fn visit_i64<E: Error>(self, v: i64) -> Result<LastWins, E> {
+                Ok(LastWins(Value::Number(v.into())))
+            }
+            fn visit_u64<E: Error>(self, v: u64) -> Result<LastWins, E> {
+                Ok(LastWins(Value::Number(v.into())))
+            }
+            fn visit_f64<E: Error>(self, v: f64) -> Result<LastWins, E> {
+                Ok(LastWins(Value::Number(v.into())))
+            }
+            fn visit_str<E: Error>(self, v: &str) -> Result<LastWins, E> {
+                Ok(LastWins(Value::String(v.to_owned())))
+            }
+            fn visit_string<E: Error>(self, v: String) -> Result<LastWins, E> {
+                Ok(LastWins(Value::String(v)))
+            }
+            fn visit_unit<E: Error>(self) -> Result<LastWins, E> {
+                Ok(LastWins(Value::Null))
+            }
+            fn visit_none<E: Error>(self) -> Result<LastWins, E> {
+                Ok(LastWins(Value::Null))
+            }
+            fn visit_some<D2: Deserializer<'de>>(self, d: D2) -> Result<LastWins, D2::Error> {
+                LastWins::deserialize(d)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<LastWins, A::Error> {
+                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(4096));
+                while let Some(LastWins(v)) = seq.next_element()? {
+                    out.push(v);
+                }
+                Ok(LastWins(Value::Sequence(out)))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<LastWins, A::Error> {
+                let mut out = serde_yml::Mapping::new();
+                while let Some((LastWins(k), LastWins(v))) = map.next_entry()? {
+                    out.insert(k, v);
+                }
+                Ok(LastWins(Value::Mapping(out)))
+            }
+            // Tagged values are rare; defer to the stock `Value` handling.
+            fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<LastWins, A::Error> {
+                Value::deserialize(serde::de::value::EnumAccessDeserializer::new(data))
+                    .map(LastWins)
+            }
+        }
+        de.deserialize_any(V)
+    }
+}
 
 #[cfg(feature = "serde")]
 pub trait InlinedPair: Sized {
@@ -73,42 +143,37 @@ where
     D: Deserializer<'de>,
     T: InlinedPair,
 {
-    let raw: BTreeMap<T::Key, Value> = BTreeMap::deserialize(de)?;
+    let raw: IndexMap<T::Key, LastWins> = IndexMap::deserialize(de)?;
     raw.into_iter()
         .map(|(k, v)| {
-            let obj = T::from_pair_mapping(k.clone(), v).map_err(D::Error::custom)?;
+            let obj = T::from_pair_mapping(k.clone(), v.0).map_err(D::Error::custom)?;
             Ok(obj)
         })
         .collect()
 }
 
 #[cfg(feature = "serde")]
-pub fn deserialize_inlined_dict_map<'de, D, T>(de: D) -> Result<HashMap<T::Key, T>, D::Error>
+pub fn deserialize_inlined_dict_map<'de, D, T>(de: D) -> Result<IndexMap<T::Key, T>, D::Error>
 where
     D: Deserializer<'de>,
     T: InlinedPair + Deserialize<'de>,
 {
     // Parse into a generic AST once
-    let ast: Value = Value::deserialize(de)?;
+    let ast: Value = LastWins::deserialize(de)?.0;
 
     match ast {
         // ---------- { key : value } form ----------
-        Value::Map(m) => {
-            let mut out = HashMap::with_capacity(m.len());
+        Value::Mapping(m) => {
+            let mut out = IndexMap::with_capacity(m.len());
             for (k_ast, v_ast) in m {
                 // 1) convert key and value separately
-                let key: T::Key =
-                    Deserialize::deserialize(ValueDeserializer::<D::Error>::new(k_ast))
-                        .map_err(D::Error::custom)?;
+                let key: T::Key = Deserialize::deserialize(k_ast).map_err(D::Error::custom)?;
 
                 // ----------------- decide by the *value* shape
                 let obj = match v_ast {
                     // (1) full object (mapping) -> deserialize directly
-                    Value::Map(_) => {
-                        let m: Value =
-                            Deserialize::deserialize(ValueDeserializer::<D::Error>::new(v_ast))
-                                .map_err(D::Error::custom)?;
-                        T::from_pair_mapping(key.clone(), m).map_err(D::Error::custom)?
+                    Value::Mapping(_) => {
+                        T::from_pair_mapping(key.clone(), v_ast).map_err(D::Error::custom)?
                     }
                     other => T::from_pair_simple(key.clone(), other).map_err(D::Error::custom)?,
                 };
@@ -119,11 +184,10 @@ where
         }
 
         // ---------- [ value, ... ] form -------------
-        Value::Seq(seq) => {
-            let mut out = HashMap::with_capacity(seq.len());
+        Value::Sequence(seq) => {
+            let mut out = IndexMap::with_capacity(seq.len());
             for v_ast in seq {
-                let val: T = Deserialize::deserialize(ValueDeserializer::<D::Error>::new(v_ast))
-                    .map_err(D::Error::custom)?;
+                let val: T = Deserialize::deserialize(v_ast).map_err(D::Error::custom)?;
 
                 let key = val.extract_key().clone();
                 if out.insert(key, val).is_some() {
@@ -140,16 +204,16 @@ where
 #[cfg(feature = "serde")]
 pub fn deserialize_inlined_dict_map_optional<'de, D, T>(
     de: D,
-) -> Result<Option<HashMap<T::Key, T>>, D::Error>
+) -> Result<Option<IndexMap<T::Key, T>>, D::Error>
 where
     D: Deserializer<'de>,
     T: InlinedPair + Deserialize<'de>,
 {
-    let ast: Value = Value::deserialize(de)?;
+    let ast: Value = LastWins::deserialize(de)?.0;
     match ast {
-        Value::Unit => Ok(None),
-        Value::Map(_) | Value::Seq(_) => {
-            let map = deserialize_inlined_dict_map(ValueDeserializer::<D::Error>::new(ast))?;
+        Value::Null => Ok(None),
+        Value::Mapping(_) | Value::Sequence(_) => {
+            let map = deserialize_inlined_dict_map(ast).map_err(D::Error::custom)?;
             Ok(Some(map))
         }
         _ => Err(D::Error::custom("expected mapping, sequence, or unit")),
@@ -163,18 +227,17 @@ where
     D: Deserializer<'de>,
     T: InlinedPair + Deserialize<'de>,
 {
-    let ast: Value = Value::deserialize(de)?;
+    let ast: Value = LastWins::deserialize(de)?.0;
     match ast {
-        Value::Unit => Ok(None),
-        Value::Map(_) => {
-            let list = deserialize_inlined_dict_list(ValueDeserializer::<D::Error>::new(ast))?;
+        Value::Null => Ok(None),
+        Value::Mapping(_) => {
+            let list = deserialize_inlined_dict_list(ast).map_err(D::Error::custom)?;
             Ok(Some(list))
         }
-        Value::Seq(seq) => {
+        Value::Sequence(seq) => {
             let mut out = Vec::with_capacity(seq.len());
             for v_ast in seq {
-                let val: T = Deserialize::deserialize(ValueDeserializer::<D::Error>::new(v_ast))
-                    .map_err(D::Error::custom)?;
+                let val: T = Deserialize::deserialize(v_ast).map_err(D::Error::custom)?;
                 out.push(val);
             }
             Ok(Some(out))
@@ -190,17 +253,15 @@ where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
-    let ast: Value = Value::deserialize(deserializer)?;
+    let ast: Value = LastWins::deserialize(deserializer)?.0;
     match ast {
-        Value::Seq(seq) => seq
+        Value::Sequence(seq) => seq
             .into_iter()
-            .map(|v| T::deserialize(ValueDeserializer::<D::Error>::new(v)))
+            .map(|v| T::deserialize(v).map_err(D::Error::custom))
             .collect(),
-        Value::Unit => Ok(vec![]),
+        Value::Null => Ok(vec![]),
         other => {
-            let single_value: T =
-                Deserialize::deserialize(ValueDeserializer::<D::Error>::new(other))
-                    .map_err(D::Error::custom)?;
+            let single_value: T = Deserialize::deserialize(other).map_err(D::Error::custom)?;
             Ok(vec![single_value])
         }
     }
@@ -213,13 +274,11 @@ where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
-    let ast: Value = Value::deserialize(deserializer)?;
+    let ast: Value = LastWins::deserialize(deserializer)?.0;
     match ast {
-        Value::Unit => Ok(None),
+        Value::Null => Ok(None),
         _ => {
-            let d = deserialize_primitive_list_or_single_value(
-                ValueDeserializer::<D::Error>::new(ast),
-            )?;
+            let d = deserialize_primitive_list_or_single_value(ast).map_err(D::Error::custom)?;
             Ok(Some(d))
         }
     }
@@ -228,7 +287,7 @@ where
 #[cfg(all(feature = "serde", feature = "pyo3"))]
 fn py_any_to_value(bound: &Bound<'_, PyAny>) -> PyResult<Value> {
     if bound.is_none() {
-        return Ok(Value::Unit);
+        return Ok(Value::Null);
     }
 
     if let Ok(b) = bound.extract::<bool>() {
@@ -236,11 +295,11 @@ fn py_any_to_value(bound: &Bound<'_, PyAny>) -> PyResult<Value> {
     }
 
     if let Ok(i) = bound.extract::<i64>() {
-        return Ok(Value::I64(i));
+        return Ok(Value::Number(i.into()));
     }
 
     if let Ok(f) = bound.extract::<f64>() {
-        return Ok(Value::F64(f));
+        return Ok(Value::Number(f.into()));
     }
 
     if let Ok(s) = bound.extract::<String>() {
@@ -249,24 +308,24 @@ fn py_any_to_value(bound: &Bound<'_, PyAny>) -> PyResult<Value> {
 
     if let Ok(dict_obj) = bound.getattr("__dict__") {
         if let Ok(dict) = dict_obj.cast::<PyDict>() {
-            let mut map: BTreeMap<Value, Value> = BTreeMap::new();
+            let mut map = Mapping::new();
             for (k, v) in dict.iter() {
                 let key_str: String = k.extract()?;
                 let val = py_any_to_value(&v)?;
                 map.insert(Value::String(key_str), val);
             }
-            return Ok(Value::Map(map));
+            return Ok(Value::Mapping(map));
         }
     }
 
     if let Ok(dict) = bound.cast::<PyDict>() {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
+        let mut map = Mapping::new();
         for (k, v) in dict.iter() {
             let key_str: String = k.extract()?;
             let val = py_any_to_value(&v)?;
             map.insert(Value::String(key_str), val);
         }
-        return Ok(Value::Map(map));
+        return Ok(Value::Mapping(map));
     }
 
     if let Ok(list) = bound.cast::<PyList>() {
@@ -274,7 +333,7 @@ fn py_any_to_value(bound: &Bound<'_, PyAny>) -> PyResult<Value> {
         for item in list.iter() {
             items.push(py_any_to_value(&item)?);
         }
-        return Ok(Value::Seq(items));
+        return Ok(Value::Sequence(items));
     }
 
     if let Ok(tuple) = bound.cast::<PyTuple>() {
@@ -282,7 +341,7 @@ fn py_any_to_value(bound: &Bound<'_, PyAny>) -> PyResult<Value> {
         for item in tuple.iter() {
             items.push(py_any_to_value(&item)?);
         }
-        return Ok(Value::Seq(items));
+        return Ok(Value::Sequence(items));
     }
 
     Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(
@@ -290,10 +349,36 @@ fn py_any_to_value(bound: &Bound<'_, PyAny>) -> PyResult<Value> {
     ))
 }
 
+/// Serialize `(key, item)` entries as a map, in the order given.
+#[cfg(feature = "serde")]
+fn serialize_entries_in_order<'a, S, T>(
+    entries: impl Iterator<Item = (&'a T::Key, &'a T)>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+    T: InlinedPair + Serialize + 'a,
+    T::Key: Serialize + 'a,
+    T::Value: Serialize,
+{
+    let mut as_values: Vec<(&T::Key, Value)> = Vec::new();
+    for (k, v) in entries {
+        let val = if let Some(simple) = v.simple_value() {
+            to_value(simple).map_err(|e| <S::Error as serde::ser::Error>::custom(e))?
+        } else if let Some(compact) = v.compact_value() {
+            compact
+        } else {
+            to_value(v).map_err(|e| <S::Error as serde::ser::Error>::custom(e))?
+        };
+        as_values.push((k, val));
+    }
+    serializer.collect_map(as_values.iter().map(|(k, v)| (*k, v)))
+}
+
 #[cfg(feature = "serde")]
 #[allow(dead_code)]
 pub fn serialize_inlined_dict_map<S, T>(
-    value: &HashMap<T::Key, T>,
+    value: &IndexMap<T::Key, T>,
     serializer: S,
 ) -> Result<S::Ok, S::Error>
 where
@@ -302,32 +387,13 @@ where
     T::Key: Serialize + Clone + Ord,
     T::Value: Serialize,
 {
-    let mut ordered: BTreeMap<T::Key, &T> = BTreeMap::new();
-    for (k, v) in value.iter() {
-        ordered.insert(k.clone(), v);
-    }
-
-    let mut as_values: BTreeMap<T::Key, Value> = BTreeMap::new();
-    for (k, v) in ordered.iter() {
-        if let Some(simple) = v.simple_value() {
-            let val = to_value(simple).map_err(|e| <S::Error as serde::ser::Error>::custom(e))?;
-            as_values.insert((*k).clone(), val);
-            continue;
-        }
-        if let Some(compact) = v.compact_value() {
-            as_values.insert((*k).clone(), compact);
-            continue;
-        }
-        let val = to_value(*v).map_err(|e| <S::Error as serde::ser::Error>::custom(e))?;
-        as_values.insert((*k).clone(), val);
-    }
-    as_values.serialize(serializer)
+    serialize_entries_in_order::<S, T>(value.iter(), serializer)
 }
 
 #[cfg(feature = "serde")]
 #[allow(dead_code)]
 pub fn serialize_inlined_dict_map_optional<S, T>(
-    value: &Option<HashMap<T::Key, T>>,
+    value: &Option<IndexMap<T::Key, T>>,
     serializer: S,
 ) -> Result<S::Ok, S::Error>
 where
@@ -351,26 +417,12 @@ where
     T::Key: Serialize + Clone + Ord,
     T::Value: Serialize,
 {
-    let mut ordered: BTreeMap<T::Key, &T> = BTreeMap::new();
+    // Keyed by identifier, in list order (a repeated key keeps its first position).
+    let mut ordered: IndexMap<&T::Key, &T> = IndexMap::new();
     for item in value.iter() {
-        ordered.insert(item.extract_key().clone(), item);
+        ordered.insert(item.extract_key(), item);
     }
-
-    let mut as_values: BTreeMap<T::Key, Value> = BTreeMap::new();
-    for (k, v) in ordered.iter() {
-        if let Some(simple) = v.simple_value() {
-            let val = to_value(simple).map_err(|e| <S::Error as serde::ser::Error>::custom(e))?;
-            as_values.insert((*k).clone(), val);
-            continue;
-        }
-        if let Some(compact) = v.compact_value() {
-            as_values.insert((*k).clone(), compact);
-            continue;
-        }
-        let val = to_value(*v).map_err(|e| <S::Error as serde::ser::Error>::custom(e))?;
-        as_values.insert((*k).clone(), val);
-    }
-    as_values.serialize(serializer)
+    serialize_entries_in_order::<S, T>(ordered.into_iter(), serializer)
 }
 
 #[cfg(feature = "serde")]
@@ -429,8 +481,7 @@ where
     T: DeserializeOwned,
 {
     let value = py_any_to_value(bound)?;
-    let de = value.into_deserializer();
-    match serde_path_to_error::deserialize(de) {
+    match serde_path_to_error::deserialize(value) {
         Ok(ok) => Ok(ok),
         Err(err) => Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
             "at `{}`: {}",
