@@ -1,5 +1,5 @@
+use indexmap::IndexMap;
 use std::{
-    collections::HashMap,
     hash::Hash,
     iter::{IntoIterator, Map},
     ops::{Index, IndexMut},
@@ -133,7 +133,7 @@ impl<'a, T> IntoIterator for &'a mut ListViewMut<'a, T> {
 }
 
 pub struct MapView<'a, K, V> {
-    inner: &'a HashMap<K, Box<V>>,
+    inner: &'a IndexMap<K, Box<V>>,
 }
 
 impl<'a, K: Eq + Hash, V> MapView<'a, K, V> {
@@ -150,7 +150,7 @@ impl<'a, K: Eq + Hash, V> MapView<'a, K, V> {
         self.inner.get(k).map(debox)
     }
 
-    pub fn new(inner: &'a HashMap<K, Box<V>>) -> Self {
+    pub fn new(inner: &'a IndexMap<K, Box<V>>) -> Self {
         Self { inner: inner }
     }
 
@@ -161,7 +161,7 @@ impl<'a, K: Eq + Hash, V> MapView<'a, K, V> {
 
 /* &MapView iteration */
 type MapIter<'a, K, V> =
-    Map<std::collections::hash_map::Iter<'a, K, Box<V>>, fn((&'a K, &'a Box<V>)) -> (&'a K, &'a V)>;
+    Map<indexmap::map::Iter<'a, K, Box<V>>, fn((&'a K, &'a Box<V>)) -> (&'a K, &'a V)>;
 
 fn as_pair<'a, K, V>((k, v): (&'a K, &'a Box<V>)) -> (&'a K, &'a V) {
     (k, &**v)
@@ -177,7 +177,7 @@ impl<'a, K: Eq + Hash, V> IntoIterator for &'a MapView<'a, K, V> {
 
 /* ------------------------------- mutable view ---------------------- */
 pub struct MapViewMut<'a, K, V> {
-    inner: &'a mut HashMap<K, Box<V>>,
+    inner: &'a mut IndexMap<K, Box<V>>,
 }
 
 impl<'a, K: Eq + Hash, V> MapViewMut<'a, K, V> {
@@ -202,7 +202,7 @@ impl<'a, K: Eq + Hash, V> MapViewMut<'a, K, V> {
         self.inner.insert(k, Box::new(v)).map(|old| *old)
     }
     pub fn remove(&mut self, k: &K) -> Option<V> {
-        self.inner.remove(k).map(|b| *b)
+        self.inner.shift_remove(k).map(|b| *b)
     }
 
     /* iterators */
@@ -215,10 +215,8 @@ impl<'a, K: Eq + Hash, V> MapViewMut<'a, K, V> {
 }
 
 /* &mut MapViewMut iteration */
-type MapIterMut<'a, K, V> = Map<
-    std::collections::hash_map::IterMut<'a, K, Box<V>>,
-    fn((&'a K, &'a mut Box<V>)) -> (&'a K, &'a mut V),
->;
+type MapIterMut<'a, K, V> =
+    Map<indexmap::map::IterMut<'a, K, Box<V>>, fn((&'a K, &'a mut Box<V>)) -> (&'a K, &'a mut V)>;
 
 fn as_pair_mut<'a, K, V>((k, v): (&'a K, &'a mut Box<V>)) -> (&'a K, &'a mut V) {
     (k, &mut **v)
@@ -261,7 +259,7 @@ pub trait MapRef<'l, K, V> {
 }
 
 /* NEW — borrowed map */
-impl<'a, K: Eq + Hash, V> MapRef<'a, K, V> for &'a HashMap<K, V> {
+impl<'a, K: Eq + Hash, V> MapRef<'a, K, V> for &'a IndexMap<K, V> {
     fn get(&self, k: &K) -> Option<&V> {
         (*self).get(k)
     }
@@ -270,7 +268,7 @@ impl<'a, K: Eq + Hash, V> MapRef<'a, K, V> for &'a HashMap<K, V> {
     }
 
     type Iter<'b>
-        = std::collections::hash_map::Iter<'b, K, V>
+        = indexmap::map::Iter<'b, K, V>
     where
         Self: 'b,
         K: 'b,
@@ -298,7 +296,7 @@ impl<'a, K: std::hash::Hash + Eq, V> MapRef<'a, K, V> for MapView<'a, K, V> {
 
     type Iter<'b>
         = std::iter::Map<
-        std::collections::hash_map::Iter<'b, K, Box<V>>,
+        indexmap::map::Iter<'b, K, Box<V>>,
         fn((&'b K, &'b Box<V>)) -> (&'b K, &'b V),
     >
     where
@@ -395,8 +393,8 @@ impl<'a, T> SeqRef<'a, T> for ListView<'a, T> {
 }
 
 pub enum MapAny<'a, K, V> {
-    Hash(&'a std::collections::HashMap<K, V>), // &HashMap
-    View(MapView<'a, K, V>),                   // MapView (already borrows)
+    Hash(&'a IndexMap<K, V>), // &IndexMap
+    View(MapView<'a, K, V>),  // MapView (already borrows)
 }
 
 impl<'a, K: Eq + std::hash::Hash, V> MapRef<'a, K, V> for MapAny<'a, K, V> {

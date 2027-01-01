@@ -41,3 +41,11 @@ classes:
     slot_usage:
       p1:
         required: true
+  Attrs:
+    attributes:
+      z: {}
+      a: {}
+      m: {}
+      q: {}
+      b: {}
+      x: {}

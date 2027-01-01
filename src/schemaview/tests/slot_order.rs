@@ -1,9 +1,8 @@
 //! `ClassView::slots()` comes back in the order Python's
 //! `SchemaView.class_slots` gives, every time. The expected lists are what
 //! linkml-runtime (Python) returns for `data/slot_order.yaml`, except that
-//! several attributes of one class come sorted by name (`aa` before `zz`;
-//! Python keeps declaration order, `zz` first), because linkml_meta reads
-//! `attributes` into a HashMap.
+//! linkml-runtime (Python) returns for `data/slot_order.yaml`, attributes
+//! included: they keep their declaration order.
 
 use linkml_schemaview::identifier::{converter_from_schema, Identifier};
 use linkml_schemaview::io::from_yaml;
@@ -29,14 +28,15 @@ fn class_slots_follow_python_order() {
         (
             "Child",
             vec![
-                "s3", "s1", "s2", "aa", "zz", "m1", "p2", "p1", "pa", "n1", "g1", "ga",
+                "s3", "s1", "s2", "zz", "aa", "m1", "p2", "p1", "pa", "n1", "g1", "ga",
             ],
         ),
         ("Parent", vec!["p2", "p1", "pa", "n1", "g1", "ga"]),
         ("GrandParent", vec!["g1", "ga"]),
+        // Attributes declared z,a,m,q,b,x (not alphabetical) stay that way.
+        ("Attrs", vec!["z", "a", "m", "q", "b", "x"]),
     ];
-    // HashMap iteration order differs between runs and between maps; a few
-    // fresh views make an accidental pass unlikely.
+    // Repeat with fresh views: the order must not vary between runs.
     for _ in 0..8 {
         for (class, names) in &expected {
             assert_eq!(slot_names(class), *names, "{class}");

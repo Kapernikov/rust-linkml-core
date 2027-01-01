@@ -8,6 +8,7 @@ mod serde_utils;
 pub mod stub_utils;
 
 use chrono::NaiveDateTime;
+use indexmap::IndexMap;
 use merge::Merge;
 #[cfg(feature = "pyo3")]
 use pyo3::{prelude::*, FromPyObject};
@@ -19,11 +20,9 @@ use pyo3_stub_gen::{
 use serde::{de::IntoDeserializer, Deserialize, Serialize};
 #[cfg(feature = "serde")]
 use serde_path_to_error;
-use serde_value::Value;
+use serde_value;
 #[cfg(feature = "serde")]
-use serde_yml as _;
-use std::collections::BTreeMap;
-use std::collections::HashMap;
+use serde_yml::Value;
 
 // Types
 
@@ -726,7 +725,7 @@ pub struct Extension {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, Box<ExtensionOrSubtype>>>,
+    pub extensions: Option<IndexMap<String, Box<ExtensionOrSubtype>>>,
 }
 #[cfg(feature = "pyo3")]
 #[cfg_attr(feature = "stubgen", gen_stub_pymethods)]
@@ -737,7 +736,7 @@ impl Extension {
     pub fn new(
         extension_tag: uriorcurie,
         extension_value: serde_utils::PyValue<AnyValue>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, Box<ExtensionOrSubtype>>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, Box<ExtensionOrSubtype>>>>,
     ) -> Self {
         let extension_value = extension_value.into_inner();
         let extensions = extensions.map(|v| v.into_inner());
@@ -784,20 +783,19 @@ impl serde_utils::InlinedPair for Extension {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("extension_tag".into()))
-            || map.contains_key(&Value::String("tag".into()));
+        let already_keyed = map.contains_key("extension_tag") || map.contains_key("tag");
         if !already_keyed {
             map.insert(Value::String("extension_tag".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -805,12 +803,12 @@ impl serde_utils::InlinedPair for Extension {
     }
 
     fn from_pair_simple(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("extension_tag".into()), key_value);
         map.insert(Value::String("extension_value".into()), v);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -822,14 +820,15 @@ impl serde_utils::InlinedPair for Extension {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("extension_tag".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("extension_tag");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -910,7 +909,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Box<ExtensionOrSubtype> {
 #[cfg(feature = "serde")]
 impl serde_utils::InlinedPair for ExtensionOrSubtype {
     type Key = uriorcurie;
-    type Value = serde_value::Value;
+    type Value = serde_yml::Value;
     type Error = String;
 
     fn from_pair_mapping(k: Self::Key, v: Self::Value) -> Result<Self, Self::Error> {
@@ -958,7 +957,7 @@ pub struct Extensible {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
 }
 #[cfg(feature = "pyo3")]
 #[cfg_attr(feature = "stubgen", gen_stub_pymethods)]
@@ -967,7 +966,7 @@ impl Extensible {
     #[new]
     #[pyo3(signature = (extensions=None))]
     pub fn new(
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
     ) -> Self {
         let extensions = extensions.map(|v| v.into_inner());
         Extensible { extensions }
@@ -1347,7 +1346,7 @@ pub struct Annotatable {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
 }
 #[cfg(feature = "pyo3")]
 #[cfg_attr(feature = "stubgen", gen_stub_pymethods)]
@@ -1355,7 +1354,7 @@ pub struct Annotatable {
 impl Annotatable {
     #[new]
     #[pyo3(signature = (annotations=None))]
-    pub fn new(annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>) -> Self {
+    pub fn new(annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>) -> Self {
         let annotations = annotations.map(|v| v.into_inner());
         Annotatable { annotations }
     }
@@ -1751,7 +1750,7 @@ pub struct Annotation {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Box<Annotation>>>,
+    pub annotations: Option<IndexMap<String, Box<Annotation>>>,
     #[cfg_attr(feature = "serde", serde(alias = "tag"))]
     pub extension_tag: uriorcurie,
     #[cfg_attr(feature = "serde", serde(alias = "value"))]
@@ -1765,7 +1764,7 @@ pub struct Annotation {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
 }
 #[cfg(feature = "pyo3")]
 #[cfg_attr(feature = "stubgen", gen_stub_pymethods)]
@@ -1776,8 +1775,8 @@ impl Annotation {
     pub fn new(
         extension_tag: uriorcurie,
         extension_value: serde_utils::PyValue<AnyValue>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Box<Annotation>>>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Box<Annotation>>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
     ) -> Self {
         let extension_value = extension_value.into_inner();
         let annotations = annotations.map(|v| v.into_inner());
@@ -1826,20 +1825,19 @@ impl serde_utils::InlinedPair for Annotation {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("extension_tag".into()))
-            || map.contains_key(&Value::String("tag".into()));
+        let already_keyed = map.contains_key("extension_tag") || map.contains_key("tag");
         if !already_keyed {
             map.insert(Value::String("extension_tag".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -1847,12 +1845,12 @@ impl serde_utils::InlinedPair for Annotation {
     }
 
     fn from_pair_simple(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("extension_tag".into()), key_value);
         map.insert(Value::String("extension_value".into()), v);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -1864,14 +1862,15 @@ impl serde_utils::InlinedPair for Annotation {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("extension_tag".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("extension_tag");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -2162,7 +2161,7 @@ pub struct CommonMetadata {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -2363,7 +2362,7 @@ impl CommonMetadata {
     #[pyo3(signature = (description=None, alt_descriptions=None, title=None, deprecated=None, todos=None, notes=None, comments=None, examples=None, in_subset=None, from_schema=None, imported_from=None, source=None, in_language=None, see_also=None, deprecated_element_has_exact_replacement=None, deprecated_element_has_possible_replacement=None, aliases=None, structured_aliases=None, mappings=None, exact_mappings=None, close_mappings=None, related_mappings=None, narrow_mappings=None, broad_mappings=None, created_by=None, contributors=None, created_on=None, last_updated_on=None, modified_by=None, status=None, rank=None, categories=None, keywords=None))]
     pub fn new(
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -2903,7 +2902,7 @@ pub struct Element {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub local_names: Option<HashMap<String, LocalName>>,
+    pub local_names: Option<IndexMap<String, LocalName>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub conforms_to: Option<String>,
@@ -2936,7 +2935,7 @@ pub struct Element {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -2946,7 +2945,7 @@ pub struct Element {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -2959,7 +2958,7 @@ pub struct Element {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -3163,14 +3162,14 @@ impl Element {
         id_prefixes: Option<Vec<ncname>>,
         id_prefixes_are_closed: Option<bool>,
         definition_uri: Option<uriorcurie>,
-        local_names: Option<serde_utils::PyValue<HashMap<String, LocalName>>>,
+        local_names: Option<serde_utils::PyValue<IndexMap<String, LocalName>>>,
         conforms_to: Option<String>,
         implements: Option<Vec<uriorcurie>>,
         instantiates: Option<Vec<uriorcurie>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -3292,19 +3291,19 @@ impl serde_utils::InlinedPair for Element {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("name".into()));
+        let already_keyed = map.contains_key("name");
         if !already_keyed {
             map.insert(Value::String("name".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -3312,11 +3311,11 @@ impl serde_utils::InlinedPair for Element {
     }
 
     fn from_pair_simple(k: Self::Key, _v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("name".into()), key_value);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -3324,14 +3323,15 @@ impl serde_utils::InlinedPair for Element {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("name".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("name");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -3474,7 +3474,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Box<ElementOrSubtype> {
 #[cfg(feature = "serde")]
 impl serde_utils::InlinedPair for ElementOrSubtype {
     type Key = String;
-    type Value = serde_value::Value;
+    type Value = serde_yml::Value;
     type Error = String;
 
     fn from_pair_mapping(k: Self::Key, v: Self::Value) -> Result<Self, Self::Error> {
@@ -3582,7 +3582,7 @@ pub struct SchemaDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub prefixes: Option<HashMap<String, Prefix>>,
+    pub prefixes: Option<IndexMap<String, Prefix>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -3618,7 +3618,7 @@ pub struct SchemaDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub subsets: Option<HashMap<String, SubsetDefinition>>,
+    pub subsets: Option<IndexMap<String, SubsetDefinition>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -3628,7 +3628,7 @@ pub struct SchemaDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub types: Option<HashMap<String, TypeDefinition>>,
+    pub types: Option<IndexMap<String, TypeDefinition>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -3638,7 +3638,7 @@ pub struct SchemaDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub enums: Option<HashMap<String, EnumDefinition>>,
+    pub enums: Option<IndexMap<String, EnumDefinition>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -3649,7 +3649,7 @@ pub struct SchemaDefinition {
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(alias = "slots"))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub slot_definitions: Option<HashMap<String, SlotDefinition>>,
+    pub slot_definitions: Option<IndexMap<String, SlotDefinition>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -3659,7 +3659,7 @@ pub struct SchemaDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub classes: Option<HashMap<String, ClassDefinition>>,
+    pub classes: Option<IndexMap<String, ClassDefinition>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub metamodel_version: Option<String>,
@@ -3687,7 +3687,7 @@ pub struct SchemaDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub settings: Option<HashMap<String, Setting>>,
+    pub settings: Option<IndexMap<String, Setting>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub bindings: Option<Vec<EnumBinding>>,
@@ -3717,7 +3717,7 @@ pub struct SchemaDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub local_names: Option<HashMap<String, LocalName>>,
+    pub local_names: Option<IndexMap<String, LocalName>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub conforms_to: Option<String>,
@@ -3750,7 +3750,7 @@ pub struct SchemaDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -3760,7 +3760,7 @@ pub struct SchemaDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -3773,7 +3773,7 @@ pub struct SchemaDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -3978,35 +3978,35 @@ impl SchemaDefinition {
         version: Option<String>,
         imports: Option<Vec<uriorcurie>>,
         license: Option<String>,
-        prefixes: Option<serde_utils::PyValue<HashMap<String, Prefix>>>,
+        prefixes: Option<serde_utils::PyValue<IndexMap<String, Prefix>>>,
         emit_prefixes: Option<Vec<ncname>>,
         default_curi_maps: Option<Vec<String>>,
         default_prefix: Option<String>,
         default_range: Option<String>,
-        subsets: Option<serde_utils::PyValue<HashMap<String, SubsetDefinition>>>,
-        types: Option<serde_utils::PyValue<HashMap<String, TypeDefinition>>>,
-        enums: Option<serde_utils::PyValue<HashMap<String, EnumDefinition>>>,
-        slot_definitions: Option<serde_utils::PyValue<HashMap<String, SlotDefinition>>>,
-        classes: Option<serde_utils::PyValue<HashMap<String, ClassDefinition>>>,
+        subsets: Option<serde_utils::PyValue<IndexMap<String, SubsetDefinition>>>,
+        types: Option<serde_utils::PyValue<IndexMap<String, TypeDefinition>>>,
+        enums: Option<serde_utils::PyValue<IndexMap<String, EnumDefinition>>>,
+        slot_definitions: Option<serde_utils::PyValue<IndexMap<String, SlotDefinition>>>,
+        classes: Option<serde_utils::PyValue<IndexMap<String, ClassDefinition>>>,
         metamodel_version: Option<String>,
         source_file: Option<String>,
         source_file_date: Option<NaiveDateTime>,
         source_file_size: Option<isize>,
         generation_date: Option<NaiveDateTime>,
         slot_names_unique: Option<bool>,
-        settings: Option<serde_utils::PyValue<HashMap<String, Setting>>>,
+        settings: Option<serde_utils::PyValue<IndexMap<String, Setting>>>,
         bindings: Option<serde_utils::PyValue<Vec<EnumBinding>>>,
         id_prefixes: Option<Vec<ncname>>,
         id_prefixes_are_closed: Option<bool>,
         definition_uri: Option<uriorcurie>,
-        local_names: Option<serde_utils::PyValue<HashMap<String, LocalName>>>,
+        local_names: Option<serde_utils::PyValue<IndexMap<String, LocalName>>>,
         conforms_to: Option<String>,
         implements: Option<Vec<uriorcurie>>,
         instantiates: Option<Vec<uriorcurie>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -4158,19 +4158,19 @@ impl serde_utils::InlinedPair for SchemaDefinition {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("name".into()));
+        let already_keyed = map.contains_key("name");
         if !already_keyed {
             map.insert(Value::String("name".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -4178,12 +4178,12 @@ impl serde_utils::InlinedPair for SchemaDefinition {
     }
 
     fn from_pair_simple(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("name".into()), key_value);
         map.insert(Value::String("id".into()), v);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -4195,14 +4195,15 @@ impl serde_utils::InlinedPair for SchemaDefinition {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("name".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("name");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -4425,7 +4426,7 @@ pub struct TypeDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub local_names: Option<HashMap<String, LocalName>>,
+    pub local_names: Option<IndexMap<String, LocalName>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub conforms_to: Option<String>,
@@ -4458,7 +4459,7 @@ pub struct TypeDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -4468,7 +4469,7 @@ pub struct TypeDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -4481,7 +4482,7 @@ pub struct TypeDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -4703,14 +4704,14 @@ impl TypeDefinition {
         id_prefixes: Option<Vec<ncname>>,
         id_prefixes_are_closed: Option<bool>,
         definition_uri: Option<uriorcurie>,
-        local_names: Option<serde_utils::PyValue<HashMap<String, LocalName>>>,
+        local_names: Option<serde_utils::PyValue<IndexMap<String, LocalName>>>,
         conforms_to: Option<String>,
         implements: Option<Vec<uriorcurie>>,
         instantiates: Option<Vec<uriorcurie>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -4858,19 +4859,19 @@ impl serde_utils::InlinedPair for TypeDefinition {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("name".into()));
+        let already_keyed = map.contains_key("name");
         if !already_keyed {
             map.insert(Value::String("name".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -4878,11 +4879,11 @@ impl serde_utils::InlinedPair for TypeDefinition {
     }
 
     fn from_pair_simple(k: Self::Key, _v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("name".into()), key_value);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -4890,14 +4891,15 @@ impl serde_utils::InlinedPair for TypeDefinition {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("name".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("name");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -4935,7 +4937,7 @@ pub struct SubsetDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub local_names: Option<HashMap<String, LocalName>>,
+    pub local_names: Option<IndexMap<String, LocalName>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub conforms_to: Option<String>,
@@ -4968,7 +4970,7 @@ pub struct SubsetDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -4978,7 +4980,7 @@ pub struct SubsetDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -4991,7 +4993,7 @@ pub struct SubsetDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -5195,14 +5197,14 @@ impl SubsetDefinition {
         id_prefixes: Option<Vec<ncname>>,
         id_prefixes_are_closed: Option<bool>,
         definition_uri: Option<uriorcurie>,
-        local_names: Option<serde_utils::PyValue<HashMap<String, LocalName>>>,
+        local_names: Option<serde_utils::PyValue<IndexMap<String, LocalName>>>,
         conforms_to: Option<String>,
         implements: Option<Vec<uriorcurie>>,
         instantiates: Option<Vec<uriorcurie>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -5324,19 +5326,19 @@ impl serde_utils::InlinedPair for SubsetDefinition {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("name".into()));
+        let already_keyed = map.contains_key("name");
         if !already_keyed {
             map.insert(Value::String("name".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -5344,11 +5346,11 @@ impl serde_utils::InlinedPair for SubsetDefinition {
     }
 
     fn from_pair_simple(k: Self::Key, _v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("name".into()), key_value);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -5356,14 +5358,15 @@ impl serde_utils::InlinedPair for SubsetDefinition {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("name".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("name");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -5655,7 +5658,7 @@ pub struct Definition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub local_names: Option<HashMap<String, LocalName>>,
+    pub local_names: Option<IndexMap<String, LocalName>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub conforms_to: Option<String>,
@@ -5688,7 +5691,7 @@ pub struct Definition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -5698,7 +5701,7 @@ pub struct Definition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -5711,7 +5714,7 @@ pub struct Definition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -5922,14 +5925,14 @@ impl Definition {
         id_prefixes: Option<Vec<ncname>>,
         id_prefixes_are_closed: Option<bool>,
         definition_uri: Option<uriorcurie>,
-        local_names: Option<serde_utils::PyValue<HashMap<String, LocalName>>>,
+        local_names: Option<serde_utils::PyValue<IndexMap<String, LocalName>>>,
         conforms_to: Option<String>,
         implements: Option<Vec<uriorcurie>>,
         instantiates: Option<Vec<uriorcurie>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -6058,19 +6061,19 @@ impl serde_utils::InlinedPair for Definition {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("name".into()));
+        let already_keyed = map.contains_key("name");
         if !already_keyed {
             map.insert(Value::String("name".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -6078,11 +6081,11 @@ impl serde_utils::InlinedPair for Definition {
     }
 
     fn from_pair_simple(k: Self::Key, _v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("name".into()), key_value);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -6090,14 +6093,15 @@ impl serde_utils::InlinedPair for Definition {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("name".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("name");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -6194,7 +6198,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Box<DefinitionOrSubtype> {
 #[cfg(feature = "serde")]
 impl serde_utils::InlinedPair for DefinitionOrSubtype {
     type Key = String;
-    type Value = serde_value::Value;
+    type Value = serde_yml::Value;
     type Error = String;
 
     fn from_pair_mapping(k: Self::Key, v: Self::Value) -> Result<Self, Self::Error> {
@@ -6263,7 +6267,7 @@ pub struct AnonymousEnumExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub permissible_values: Option<HashMap<String, PermissibleValue>>,
+    pub permissible_values: Option<IndexMap<String, PermissibleValue>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub include: Option<Vec<Box<AnonymousEnumExpression>>>,
@@ -6301,7 +6305,7 @@ impl AnonymousEnumExpression {
         code_set_tag: Option<String>,
         code_set_version: Option<String>,
         pv_formula: Option<PvFormulaOptions>,
-        permissible_values: Option<serde_utils::PyValue<HashMap<String, PermissibleValue>>>,
+        permissible_values: Option<serde_utils::PyValue<IndexMap<String, PermissibleValue>>>,
         include: Option<serde_utils::PyValue<Vec<Box<AnonymousEnumExpression>>>>,
         minus: Option<serde_utils::PyValue<Vec<Box<AnonymousEnumExpression>>>>,
         inherits: Option<Vec<String>>,
@@ -6382,7 +6386,7 @@ pub struct EnumDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub permissible_values: Option<HashMap<String, PermissibleValue>>,
+    pub permissible_values: Option<IndexMap<String, PermissibleValue>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub include: Option<Vec<Box<AnonymousEnumExpression>>>,
@@ -6463,7 +6467,7 @@ pub struct EnumDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub local_names: Option<HashMap<String, LocalName>>,
+    pub local_names: Option<IndexMap<String, LocalName>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub conforms_to: Option<String>,
@@ -6496,7 +6500,7 @@ pub struct EnumDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -6506,7 +6510,7 @@ pub struct EnumDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -6519,7 +6523,7 @@ pub struct EnumDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -6725,7 +6729,7 @@ impl EnumDefinition {
         code_set_tag: Option<String>,
         code_set_version: Option<String>,
         pv_formula: Option<PvFormulaOptions>,
-        permissible_values: Option<serde_utils::PyValue<HashMap<String, PermissibleValue>>>,
+        permissible_values: Option<serde_utils::PyValue<IndexMap<String, PermissibleValue>>>,
         include: Option<serde_utils::PyValue<Vec<Box<AnonymousEnumExpression>>>>,
         minus: Option<serde_utils::PyValue<Vec<Box<AnonymousEnumExpression>>>>,
         inherits: Option<Vec<String>>,
@@ -6742,14 +6746,14 @@ impl EnumDefinition {
         id_prefixes: Option<Vec<ncname>>,
         id_prefixes_are_closed: Option<bool>,
         definition_uri: Option<uriorcurie>,
-        local_names: Option<serde_utils::PyValue<HashMap<String, LocalName>>>,
+        local_names: Option<serde_utils::PyValue<IndexMap<String, LocalName>>>,
         conforms_to: Option<String>,
         implements: Option<Vec<uriorcurie>>,
         instantiates: Option<Vec<uriorcurie>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -6895,19 +6899,19 @@ impl serde_utils::InlinedPair for EnumDefinition {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("name".into()));
+        let already_keyed = map.contains_key("name");
         if !already_keyed {
             map.insert(Value::String("name".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -6915,11 +6919,11 @@ impl serde_utils::InlinedPair for EnumDefinition {
     }
 
     fn from_pair_simple(k: Self::Key, _v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("name".into()), key_value);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -6927,14 +6931,15 @@ impl serde_utils::InlinedPair for EnumDefinition {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("name".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("name");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -6967,7 +6972,7 @@ pub struct EnumBinding {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -6977,7 +6982,7 @@ pub struct EnumBinding {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -6990,7 +6995,7 @@ pub struct EnumBinding {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -7194,10 +7199,10 @@ impl EnumBinding {
         obligation_level: Option<ObligationLevelEnum>,
         binds_value_of: Option<String>,
         pv_formula: Option<PvFormulaOptions>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -7477,7 +7482,7 @@ pub struct StructuredAlias {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -7487,7 +7492,7 @@ pub struct StructuredAlias {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -7500,7 +7505,7 @@ pub struct StructuredAlias {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -7694,10 +7699,10 @@ impl StructuredAlias {
         alias_predicate: Option<AliasPredicateEnum>,
         categories: Option<Vec<uriorcurie>>,
         alias_contexts: Option<Vec<uri>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -8272,7 +8277,7 @@ pub struct EnumExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub permissible_values: Option<HashMap<String, PermissibleValue>>,
+    pub permissible_values: Option<IndexMap<String, PermissibleValue>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub include: Option<Vec<AnonymousEnumExpression>>,
@@ -8310,7 +8315,7 @@ impl EnumExpression {
         code_set_tag: Option<String>,
         code_set_version: Option<String>,
         pv_formula: Option<PvFormulaOptions>,
-        permissible_values: Option<serde_utils::PyValue<HashMap<String, PermissibleValue>>>,
+        permissible_values: Option<serde_utils::PyValue<IndexMap<String, PermissibleValue>>>,
         include: Option<serde_utils::PyValue<Vec<AnonymousEnumExpression>>>,
         minus: Option<serde_utils::PyValue<Vec<AnonymousEnumExpression>>>,
         inherits: Option<Vec<String>>,
@@ -8469,7 +8474,7 @@ pub struct AnonymousExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -8479,7 +8484,7 @@ pub struct AnonymousExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -8492,7 +8497,7 @@ pub struct AnonymousExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -8692,10 +8697,10 @@ impl AnonymousExpression {
     #[new]
     #[pyo3(signature = (extensions=None, annotations=None, description=None, alt_descriptions=None, title=None, deprecated=None, todos=None, notes=None, comments=None, examples=None, in_subset=None, from_schema=None, imported_from=None, source=None, in_language=None, see_also=None, deprecated_element_has_exact_replacement=None, deprecated_element_has_possible_replacement=None, aliases=None, structured_aliases=None, mappings=None, exact_mappings=None, close_mappings=None, related_mappings=None, narrow_mappings=None, broad_mappings=None, created_by=None, contributors=None, created_on=None, last_updated_on=None, modified_by=None, status=None, rank=None, categories=None, keywords=None))]
     pub fn new(
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -8915,7 +8920,7 @@ pub struct PathExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -8925,7 +8930,7 @@ pub struct PathExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -8938,7 +8943,7 @@ pub struct PathExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -9146,10 +9151,10 @@ impl PathExpression {
         reversed: Option<bool>,
         traverse: Option<String>,
         range_expression: Option<serde_utils::PyValue<Box<AnonymousClassExpression>>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -9669,7 +9674,7 @@ pub struct AnonymousSlotExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -9679,7 +9684,7 @@ pub struct AnonymousSlotExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -9692,7 +9697,7 @@ pub struct AnonymousSlotExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -9922,10 +9927,10 @@ impl AnonymousSlotExpression {
         any_of: Option<serde_utils::PyValue<Vec<Box<AnonymousSlotExpression>>>>,
         all_of: Option<serde_utils::PyValue<Vec<Box<AnonymousSlotExpression>>>>,
         array: Option<serde_utils::PyValue<ArrayExpression>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -10230,7 +10235,7 @@ pub struct SlotDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub type_mappings: Option<HashMap<String, TypeMapping>>,
+    pub type_mappings: Option<IndexMap<String, TypeMapping>>,
     #[merge(strategy = overwrite_except_none)]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
@@ -10425,7 +10430,7 @@ pub struct SlotDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub local_names: Option<HashMap<String, LocalName>>,
+    pub local_names: Option<IndexMap<String, LocalName>>,
     #[merge(strategy = overwrite_except_none)]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
@@ -10462,7 +10467,7 @@ pub struct SlotDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[merge(strategy = option_map_overwrite)]
     #[cfg_attr(
         feature = "serde",
@@ -10473,7 +10478,7 @@ pub struct SlotDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[merge(strategy = overwrite_except_none)]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
@@ -10488,7 +10493,7 @@ pub struct SlotDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[merge(strategy = overwrite_except_none)]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
@@ -10756,7 +10761,7 @@ impl SlotDefinition {
         disjoint_with: Option<Vec<String>>,
         children_are_mutually_disjoint: Option<bool>,
         union_of: Option<Vec<String>>,
-        type_mappings: Option<serde_utils::PyValue<HashMap<String, TypeMapping>>>,
+        type_mappings: Option<serde_utils::PyValue<IndexMap<String, TypeMapping>>>,
         range: Option<String>,
         range_expression: Option<serde_utils::PyValue<Box<AnonymousClassExpression>>>,
         enum_range: Option<serde_utils::PyValue<EnumExpressionOrSubtype>>,
@@ -10797,14 +10802,14 @@ impl SlotDefinition {
         id_prefixes: Option<Vec<ncname>>,
         id_prefixes_are_closed: Option<bool>,
         definition_uri: Option<uriorcurie>,
-        local_names: Option<serde_utils::PyValue<HashMap<String, LocalName>>>,
+        local_names: Option<serde_utils::PyValue<IndexMap<String, LocalName>>>,
         conforms_to: Option<String>,
         implements: Option<Vec<uriorcurie>>,
         instantiates: Option<Vec<uriorcurie>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -11022,19 +11027,19 @@ impl serde_utils::InlinedPair for SlotDefinition {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("name".into()));
+        let already_keyed = map.contains_key("name");
         if !already_keyed {
             map.insert(Value::String("name".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -11042,11 +11047,11 @@ impl serde_utils::InlinedPair for SlotDefinition {
     }
 
     fn from_pair_simple(k: Self::Key, _v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("name".into()), key_value);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -11054,14 +11059,15 @@ impl serde_utils::InlinedPair for SlotDefinition {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("name".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("name");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -11094,7 +11100,7 @@ pub struct ClassExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub slot_conditions: Option<HashMap<String, SlotDefinition>>,
+    pub slot_conditions: Option<IndexMap<String, SlotDefinition>>,
 }
 #[cfg(feature = "pyo3")]
 #[cfg_attr(feature = "stubgen", gen_stub_pymethods)]
@@ -11107,7 +11113,7 @@ impl ClassExpression {
         exactly_one_of: Option<serde_utils::PyValue<Vec<AnonymousClassExpression>>>,
         none_of: Option<serde_utils::PyValue<Vec<AnonymousClassExpression>>>,
         all_of: Option<serde_utils::PyValue<Vec<AnonymousClassExpression>>>,
-        slot_conditions: Option<serde_utils::PyValue<HashMap<String, SlotDefinition>>>,
+        slot_conditions: Option<serde_utils::PyValue<IndexMap<String, SlotDefinition>>>,
     ) -> Self {
         let any_of = any_of.map(|v| v.into_inner());
         let exactly_one_of = exactly_one_of.map(|v| v.into_inner());
@@ -11257,7 +11263,7 @@ pub struct AnonymousClassExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub slot_conditions: Option<HashMap<String, Box<SlotDefinition>>>,
+    pub slot_conditions: Option<IndexMap<String, Box<SlotDefinition>>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -11267,7 +11273,7 @@ pub struct AnonymousClassExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -11277,7 +11283,7 @@ pub struct AnonymousClassExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -11290,7 +11296,7 @@ pub struct AnonymousClassExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -11495,11 +11501,11 @@ impl AnonymousClassExpression {
         exactly_one_of: Option<serde_utils::PyValue<Vec<Box<AnonymousClassExpression>>>>,
         none_of: Option<serde_utils::PyValue<Vec<Box<AnonymousClassExpression>>>>,
         all_of: Option<serde_utils::PyValue<Vec<Box<AnonymousClassExpression>>>>,
-        slot_conditions: Option<serde_utils::PyValue<HashMap<String, Box<SlotDefinition>>>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        slot_conditions: Option<serde_utils::PyValue<IndexMap<String, Box<SlotDefinition>>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -11628,7 +11634,7 @@ pub struct ClassDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub slot_usage: Option<HashMap<String, Box<SlotDefinition>>>,
+    pub slot_usage: Option<IndexMap<String, Box<SlotDefinition>>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -11638,7 +11644,7 @@ pub struct ClassDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub attributes: Option<HashMap<String, Box<SlotDefinition>>>,
+    pub attributes: Option<IndexMap<String, Box<SlotDefinition>>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub class_uri: Option<uriorcurie>,
@@ -11663,7 +11669,7 @@ pub struct ClassDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub unique_keys: Option<HashMap<String, Box<UniqueKey>>>,
+    pub unique_keys: Option<IndexMap<String, Box<UniqueKey>>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub rules: Option<Vec<Box<ClassRule>>>,
@@ -11709,7 +11715,7 @@ pub struct ClassDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub slot_conditions: Option<HashMap<String, Box<SlotDefinition>>>,
+    pub slot_conditions: Option<IndexMap<String, Box<SlotDefinition>>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub is_a: Option<String>,
@@ -11765,7 +11771,7 @@ pub struct ClassDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub local_names: Option<HashMap<String, LocalName>>,
+    pub local_names: Option<IndexMap<String, LocalName>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub conforms_to: Option<String>,
@@ -11798,7 +11804,7 @@ pub struct ClassDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -11808,7 +11814,7 @@ pub struct ClassDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -11821,7 +11827,7 @@ pub struct ClassDefinition {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -12023,14 +12029,14 @@ impl ClassDefinition {
     pub fn new(
         name: String,
         slots: Option<Vec<String>>,
-        slot_usage: Option<serde_utils::PyValue<HashMap<String, Box<SlotDefinition>>>>,
-        attributes: Option<serde_utils::PyValue<HashMap<String, Box<SlotDefinition>>>>,
+        slot_usage: Option<serde_utils::PyValue<IndexMap<String, Box<SlotDefinition>>>>,
+        attributes: Option<serde_utils::PyValue<IndexMap<String, Box<SlotDefinition>>>>,
         class_uri: Option<uriorcurie>,
         subclass_of: Option<uriorcurie>,
         union_of: Option<Vec<String>>,
         defining_slots: Option<Vec<String>>,
         tree_root: Option<bool>,
-        unique_keys: Option<serde_utils::PyValue<HashMap<String, Box<UniqueKey>>>>,
+        unique_keys: Option<serde_utils::PyValue<IndexMap<String, Box<UniqueKey>>>>,
         rules: Option<serde_utils::PyValue<Vec<Box<ClassRule>>>>,
         classification_rules: Option<serde_utils::PyValue<Vec<Box<AnonymousClassExpression>>>>,
         slot_names_unique: Option<bool>,
@@ -12043,7 +12049,7 @@ impl ClassDefinition {
         exactly_one_of: Option<serde_utils::PyValue<Vec<Box<AnonymousClassExpression>>>>,
         none_of: Option<serde_utils::PyValue<Vec<Box<AnonymousClassExpression>>>>,
         all_of: Option<serde_utils::PyValue<Vec<Box<AnonymousClassExpression>>>>,
-        slot_conditions: Option<serde_utils::PyValue<HashMap<String, Box<SlotDefinition>>>>,
+        slot_conditions: Option<serde_utils::PyValue<IndexMap<String, Box<SlotDefinition>>>>,
         is_a: Option<String>,
         abstract_: Option<bool>,
         mixin: Option<bool>,
@@ -12054,14 +12060,14 @@ impl ClassDefinition {
         id_prefixes: Option<Vec<ncname>>,
         id_prefixes_are_closed: Option<bool>,
         definition_uri: Option<uriorcurie>,
-        local_names: Option<serde_utils::PyValue<HashMap<String, LocalName>>>,
+        local_names: Option<serde_utils::PyValue<IndexMap<String, LocalName>>>,
         conforms_to: Option<String>,
         implements: Option<Vec<uriorcurie>>,
         instantiates: Option<Vec<uriorcurie>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -12223,19 +12229,19 @@ impl serde_utils::InlinedPair for ClassDefinition {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("name".into()));
+        let already_keyed = map.contains_key("name");
         if !already_keyed {
             map.insert(Value::String("name".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -12243,11 +12249,11 @@ impl serde_utils::InlinedPair for ClassDefinition {
     }
 
     fn from_pair_simple(k: Self::Key, _v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("name".into()), key_value);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -12255,14 +12261,15 @@ impl serde_utils::InlinedPair for ClassDefinition {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("name".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("name");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -12376,7 +12383,7 @@ pub struct ClassRule {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -12386,7 +12393,7 @@ pub struct ClassRule {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -12399,7 +12406,7 @@ pub struct ClassRule {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -12603,10 +12610,10 @@ impl ClassRule {
         open_world: Option<bool>,
         rank: Option<isize>,
         deactivated: Option<bool>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -12818,7 +12825,7 @@ pub struct ArrayExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -12828,7 +12835,7 @@ pub struct ArrayExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -12841,7 +12848,7 @@ pub struct ArrayExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -13045,10 +13052,10 @@ impl ArrayExpression {
         minimum_number_dimensions: Option<isize>,
         maximum_number_dimensions: Option<array_expression_utl::maximum_number_dimensions_range>,
         dimensions: Option<serde_utils::PyValue<Vec<DimensionExpression>>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -13180,7 +13187,7 @@ pub struct DimensionExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -13190,7 +13197,7 @@ pub struct DimensionExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -13203,7 +13210,7 @@ pub struct DimensionExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -13407,10 +13414,10 @@ impl DimensionExpression {
         maximum_cardinality: Option<isize>,
         minimum_cardinality: Option<isize>,
         exact_cardinality: Option<isize>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -13538,7 +13545,7 @@ pub struct PatternExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -13548,7 +13555,7 @@ pub struct PatternExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -13561,7 +13568,7 @@ pub struct PatternExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -13764,10 +13771,10 @@ impl PatternExpression {
         syntax: Option<String>,
         interpolated: Option<bool>,
         partial_match: Option<bool>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -13889,7 +13896,7 @@ pub struct ImportExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub import_map: Option<HashMap<String, Setting>>,
+    pub import_map: Option<IndexMap<String, Setting>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -13899,7 +13906,7 @@ pub struct ImportExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -13909,7 +13916,7 @@ pub struct ImportExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -13922,7 +13929,7 @@ pub struct ImportExpression {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -14124,11 +14131,11 @@ impl ImportExpression {
     pub fn new(
         import_from: uriorcurie,
         import_as: Option<ncname>,
-        import_map: Option<serde_utils::PyValue<HashMap<String, Setting>>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        import_map: Option<serde_utils::PyValue<IndexMap<String, Setting>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -14290,19 +14297,19 @@ impl serde_utils::InlinedPair for Setting {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("setting_key".into()));
+        let already_keyed = map.contains_key("setting_key");
         if !already_keyed {
             map.insert(Value::String("setting_key".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -14310,12 +14317,12 @@ impl serde_utils::InlinedPair for Setting {
     }
 
     fn from_pair_simple(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("setting_key".into()), key_value);
         map.insert(Value::String("setting_value".into()), v);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -14327,14 +14334,15 @@ impl serde_utils::InlinedPair for Setting {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("setting_key".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("setting_key");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -14398,19 +14406,19 @@ impl serde_utils::InlinedPair for Prefix {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("prefix_prefix".into()));
+        let already_keyed = map.contains_key("prefix_prefix");
         if !already_keyed {
             map.insert(Value::String("prefix_prefix".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -14418,12 +14426,12 @@ impl serde_utils::InlinedPair for Prefix {
     }
 
     fn from_pair_simple(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("prefix_prefix".into()), key_value);
         map.insert(Value::String("prefix_reference".into()), v);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -14435,14 +14443,15 @@ impl serde_utils::InlinedPair for Prefix {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("prefix_prefix".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("prefix_prefix");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -14506,19 +14515,19 @@ impl serde_utils::InlinedPair for LocalName {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("local_name_source".into()));
+        let already_keyed = map.contains_key("local_name_source");
         if !already_keyed {
             map.insert(Value::String("local_name_source".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -14526,12 +14535,12 @@ impl serde_utils::InlinedPair for LocalName {
     }
 
     fn from_pair_simple(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("local_name_source".into()), key_value);
         map.insert(Value::String("local_name_value".into()), v);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -14543,14 +14552,15 @@ impl serde_utils::InlinedPair for LocalName {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("local_name_source".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("local_name_source");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -14676,20 +14686,20 @@ impl serde_utils::InlinedPair for AltDescription {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("alt_description_source".into()))
-            || map.contains_key(&Value::String("source".into()));
+        let already_keyed =
+            map.contains_key("alt_description_source") || map.contains_key("source");
         if !already_keyed {
             map.insert(Value::String("alt_description_source".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -14697,12 +14707,12 @@ impl serde_utils::InlinedPair for AltDescription {
     }
 
     fn from_pair_simple(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("alt_description_source".into()), key_value);
         map.insert(Value::String("alt_description_text".into()), v);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -14714,14 +14724,15 @@ impl serde_utils::InlinedPair for AltDescription {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("alt_description_source".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("alt_description_source");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -14778,7 +14789,7 @@ pub struct PermissibleValue {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -14788,7 +14799,7 @@ pub struct PermissibleValue {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -14798,7 +14809,7 @@ pub struct PermissibleValue {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -15006,9 +15017,9 @@ impl PermissibleValue {
         implements: Option<Vec<uriorcurie>>,
         is_a: Option<String>,
         mixins: Option<Vec<String>>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -15129,19 +15140,19 @@ impl serde_utils::InlinedPair for PermissibleValue {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("text".into()));
+        let already_keyed = map.contains_key("text");
         if !already_keyed {
             map.insert(Value::String("text".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -15149,11 +15160,11 @@ impl serde_utils::InlinedPair for PermissibleValue {
     }
 
     fn from_pair_simple(k: Self::Key, _v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("text".into()), key_value);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -15161,14 +15172,15 @@ impl serde_utils::InlinedPair for PermissibleValue {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("text".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("text");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -15196,7 +15208,7 @@ pub struct UniqueKey {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -15206,7 +15218,7 @@ pub struct UniqueKey {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -15219,7 +15231,7 @@ pub struct UniqueKey {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -15422,10 +15434,10 @@ impl UniqueKey {
         unique_key_name: String,
         unique_key_slots: Vec<String>,
         consider_nulls_inequal: Option<bool>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -15541,19 +15553,19 @@ impl serde_utils::InlinedPair for UniqueKey {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("unique_key_name".into()));
+        let already_keyed = map.contains_key("unique_key_name");
         if !already_keyed {
             map.insert(Value::String("unique_key_name".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -15561,11 +15573,11 @@ impl serde_utils::InlinedPair for UniqueKey {
     }
 
     fn from_pair_simple(k: Self::Key, _v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("unique_key_name".into()), key_value);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -15573,14 +15585,15 @@ impl serde_utils::InlinedPair for UniqueKey {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("unique_key_name".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("unique_key_name");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -15610,7 +15623,7 @@ pub struct TypeMapping {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub extensions: Option<HashMap<String, ExtensionOrSubtype>>,
+    pub extensions: Option<IndexMap<String, ExtensionOrSubtype>>,
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -15620,7 +15633,7 @@ pub struct TypeMapping {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub annotations: Option<HashMap<String, Annotation>>,
+    pub annotations: Option<IndexMap<String, Annotation>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub description: Option<String>,
@@ -15633,7 +15646,7 @@ pub struct TypeMapping {
     )]
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub alt_descriptions: Option<HashMap<String, AltDescription>>,
+    pub alt_descriptions: Option<IndexMap<String, AltDescription>>,
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub title: Option<String>,
@@ -15836,10 +15849,10 @@ impl TypeMapping {
         framework_key: String,
         mapped_type: Option<String>,
         string_serialization: Option<String>,
-        extensions: Option<serde_utils::PyValue<HashMap<String, ExtensionOrSubtype>>>,
-        annotations: Option<serde_utils::PyValue<HashMap<String, Annotation>>>,
+        extensions: Option<serde_utils::PyValue<IndexMap<String, ExtensionOrSubtype>>>,
+        annotations: Option<serde_utils::PyValue<IndexMap<String, Annotation>>>,
         description: Option<String>,
-        alt_descriptions: Option<serde_utils::PyValue<HashMap<String, AltDescription>>>,
+        alt_descriptions: Option<serde_utils::PyValue<IndexMap<String, AltDescription>>>,
         title: Option<String>,
         deprecated: Option<String>,
         todos: Option<Vec<String>>,
@@ -15955,20 +15968,19 @@ impl serde_utils::InlinedPair for TypeMapping {
 
     fn from_pair_mapping(k: Self::Key, v: Value) -> Result<Self, Self::Error> {
         let mut map = match v {
-            Value::Map(m) => m,
+            Value::Mapping(m) => m,
             _ => return Err("ClassDefinition must be a mapping".into()),
         };
-        let key_value = serde_value::to_value(k.clone())
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         // Only inject the inferred key if the inner map does not already carry it
         // under its canonical name or any accepted alias. Injecting unconditionally
         // would produce a duplicate field once serde resolves aliases.
-        let already_keyed = map.contains_key(&Value::String("framework_key".into()))
-            || map.contains_key(&Value::String("framework".into()));
+        let already_keyed = map.contains_key("framework_key") || map.contains_key("framework");
         if !already_keyed {
             map.insert(Value::String("framework_key".into()), key_value);
         }
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -15976,11 +15988,11 @@ impl serde_utils::InlinedPair for TypeMapping {
     }
 
     fn from_pair_simple(k: Self::Key, _v: Value) -> Result<Self, Self::Error> {
-        let mut map: BTreeMap<Value, Value> = BTreeMap::new();
-        let key_value = serde_value::to_value(k.clone())
+        let mut map = serde_yml::Mapping::new();
+        let key_value = serde_yml::to_value(k.clone())
             .map_err(|e| format!("unable to serialize key: {}", e))?;
         map.insert(Value::String("framework_key".into()), key_value);
-        let de = Value::Map(map).into_deserializer();
+        let de = Value::Mapping(map);
         match serde_path_to_error::deserialize(de) {
             Ok(ok) => Ok(ok),
             Err(e) => Err(format!("at `{}`: {}", e.path(), e.inner())),
@@ -15988,14 +16000,15 @@ impl serde_utils::InlinedPair for TypeMapping {
     }
 
     fn compact_value(&self) -> Option<Value> {
-        let value = match serde_value::to_value(self) {
+        let value = match serde_yml::to_value(self) {
             Ok(v) => v,
             Err(_) => return None,
         };
         match value {
-            Value::Map(mut map) => {
-                map.remove(&Value::String("framework_key".into()));
-                Some(Value::Map(map))
+            Value::Mapping(mut map) => {
+                // `shift_remove` keeps the remaining fields in declaration order.
+                map.shift_remove("framework_key");
+                Some(Value::Mapping(map))
             }
             _ => None,
         }
@@ -16062,11 +16075,20 @@ fn overwrite_except_none<T>(left: &mut Option<T>, right: Option<T>) {
     }
 }
 
-/// Merge two `Option<HashMap<K, V>>`s per-key: `right` wins on a key conflict,
+/// Merge two `IndexMap`s per-key: `right` wins on a key conflict and keys only
+/// present on `left` are preserved (in their original position).
+fn map_overwrite<K: std::cmp::Eq + std::hash::Hash, V>(
+    left: &mut IndexMap<K, V>,
+    right: IndexMap<K, V>,
+) {
+    left.extend(right);
+}
+
+/// Merge two `Option<IndexMap<K, V>>`s per-key: `right` wins on a key conflict,
 /// keys only present on `left` are preserved, and `None` on `right` is a no-op.
 fn option_map_overwrite<K: std::cmp::Eq + std::hash::Hash, V>(
-    left: &mut Option<std::collections::HashMap<K, V>>,
-    right: Option<std::collections::HashMap<K, V>>,
+    left: &mut Option<IndexMap<K, V>>,
+    right: Option<IndexMap<K, V>>,
 ) {
     match (left.as_mut(), right) {
         (Some(l), Some(r)) => l.extend(r),
