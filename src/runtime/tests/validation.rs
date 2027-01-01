@@ -412,4 +412,19 @@ fn scalar_values_must_fit_their_type_range() {
             );
         }
     }
+
+    // A slot without a range takes the schema's `default_range`.
+    let mut with_default = schema.clone();
+    with_default.default_range = Some("string".to_owned());
+    let mut sv = SchemaView::new();
+    sv.add_schema(with_default.clone()).unwrap();
+    let conv = converter_from_schema(&with_default);
+    let thing = class_by_name(&sv, &conv, "Thing");
+    let loaded =
+        linkml_runtime::load_json_str(r#"{"id": "ex:1", "loose": 42}"#, &sv, &thing, &conv)
+            .unwrap();
+    assert!(
+        loaded.has_errors(),
+        "42 for a slot whose default_range is string"
+    );
 }

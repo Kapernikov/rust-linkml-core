@@ -132,20 +132,33 @@ impl ScalarKind {
     const XSD: &'static str = "http://www.w3.org/2001/XMLSchema#";
 
     /// The kind a type range requires, from its XSD datatype or, when
-    /// `linkml:types` is not loaded, from the builtin type name.
-    fn of(range: &linkml_schemaview::slotview::RangeInfo) -> Option<Self> {
+    /// `linkml:types` is not loaded, from the builtin type name. A slot without
+    /// a range takes its schema's `default_range` when that names a builtin
+    /// type; with neither, there is nothing to check.
+    fn of(range: &linkml_schemaview::slotview::RangeInfo, slot: &SlotView) -> Option<Self> {
         if range.range_enum.is_some() || !range.is_range_scalar {
             return None;
         }
-        let local = match range.rdf_datatype_iri.as_deref() {
-            Some(iri) => match iri.strip_prefix(Self::XSD) {
-                Some(local) => local,
-                None => return Some(Self::String),
-            },
-            // No declared range: nothing to hold the value to.
-            None => range.e.range()?,
-        };
-        Some(match local {
+        if let Some(iri) = range.rdf_datatype_iri.as_deref() {
+            return Some(match iri.strip_prefix(Self::XSD) {
+                Some(local) => Self::from_name(local).unwrap_or(Self::String),
+                None => Self::String,
+            });
+        }
+        match range.e.range() {
+            Some(name) => Some(Self::from_name(name).unwrap_or(Self::String)),
+            None => slot
+                .sv()
+                .with_schema_definition(slot.schema_id(), |schema| {
+                    schema.default_range.as_deref().and_then(Self::from_name)
+                })
+                .flatten(),
+        }
+    }
+
+    /// The kind of a builtin LinkML type or XSD datatype, by local name.
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
             "integer" | "int" | "long" | "short" | "byte" | "nonNegativeInteger"
             | "positiveInteger" | "nonPositiveInteger" | "negativeInteger" | "unsignedInt"
             | "unsignedLong" | "unsignedShort" | "unsignedByte" => Self::Integer,
@@ -154,7 +167,11 @@ impl ScalarKind {
             "date" => Self::Date,
             "dateTime" | "datetime" => Self::DateTime,
             "time" => Self::Time,
-            _ => Self::String,
+            "string" | "uri" | "uriorcurie" | "curie" | "ncname" | "anyURI"
+            | "objectidentifier" | "nodeidentifier" | "jsonpointer" | "jsonpath" | "sparqlpath" => {
+                Self::String
+            }
+            _ => return None,
         })
     }
 
@@ -194,7 +211,7 @@ impl SlotConstraint for ScalarTypeConstraint {
     fn evaluate(&self, ctx: &SlotConstraintContext, sink: &mut ValidationResultSink) {
         let mut required = None;
         for range in ctx.slot.get_range_info() {
-            let Some(kind) = ScalarKind::of(range) else {
+            let Some(kind) = ScalarKind::of(range, ctx.slot) else {
                 return;
             };
             if kind.accepts(ctx.value) {
