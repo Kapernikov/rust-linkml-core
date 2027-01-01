@@ -1,0 +1,47 @@
+id: https://example.org/scalar-types
+name: scalar_types
+prefixes:
+  linkml: https://w3id.org/linkml/
+  ex: https://example.org/scalar-types/
+default_prefix: ex
+imports:
+  - linkml:types
+types:
+  Meters:
+    typeof: float
+    uri: ex:Meters
+  Count:
+    typeof: integer
+  Link:
+    typeof: uri
+classes:
+  Thing:
+    attributes:
+      id:
+        identifier: true
+        range: uriorcurie
+      label:
+        range: string
+      count:
+        range: integer
+      price:
+        range: decimal
+      ratio:
+        range: float
+      active:
+        range: boolean
+      born:
+        range: date
+      seen:
+        range: datetime
+      opens:
+        range: time
+      homepage:
+        range: uri
+      loose: {}
+      length:
+        range: Meters
+      tally:
+        range: Count
+      link:
+        range: Link

@@ -684,14 +684,20 @@ fn diff_float_vs_int_no_spurious_delta_on_integer_range() {
         "int vs whole float of the same value must not diff"
     );
 
-    // A fractional value must be left intact (not coerced), so it can be flagged
+    // A fractional value must be left intact (not coerced), so it is flagged
     // by validation and still differs from the integer.
-    let fractional = load_json_instance(
+    let loaded = load_json_str(
         r#"{ "id": "P:1", "name": "Alice", "age_in_years": 30.5 }"#,
         &sv,
         &person,
         &conv,
+    )
+    .unwrap();
+    assert!(
+        loaded.has_errors(),
+        "a fractional value for an integer range must be a validation error"
     );
+    let fractional = loaded.into_instance_tolerate_errors().unwrap();
     let frac_age = fractional.navigate_path(["age_in_years"]).unwrap();
     if let LinkMLInstance::Scalar { value, .. } = frac_age {
         assert!(
