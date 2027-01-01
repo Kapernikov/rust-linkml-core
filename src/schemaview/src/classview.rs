@@ -171,9 +171,67 @@ impl ClassView {
             Ok(())
         }
 
+        /// Slot names in the order Python's `SchemaView.class_slots` gives
+        /// them: for each ancestor (the class itself first, then the closure
+        /// over mixins and `is_a`, depth first, as Python's `_closure` walks
+        /// it), its `slots` and then its `attributes`, each name once.
+        fn slot_order(
+            class_def: &ClassDefinition,
+            sv: &SchemaView,
+            conv: &Converter,
+        ) -> Result<Vec<String>, SchemaViewError> {
+            fn parents(c: &ClassDefinition) -> Vec<String> {
+                let mut out = c.mixins.clone().unwrap_or_default();
+                out.extend(c.is_a.clone());
+                out
+            }
+            let mut ancestors = vec![class_def.clone()];
+            let mut seen = vec![class_def.name.clone()];
+            let mut todo = vec![class_def.clone()];
+            while let Some(current) = todo.pop() {
+                for parent in parents(&current) {
+                    if seen.contains(&parent) {
+                        continue;
+                    }
+                    seen.push(parent.clone());
+                    if let Some((def, _)) =
+                        sv.get_classdefinition(&Identifier::new(&parent), conv)?
+                    {
+                        todo.push(def.clone());
+                        ancestors.push(def);
+                    }
+                }
+            }
+            let mut order: Vec<String> = Vec::new();
+            for ancestor in &ancestors {
+                let names = ancestor
+                    .slots
+                    .iter()
+                    .flatten()
+                    .chain(ancestor.attributes.iter().flat_map(|a| a.keys()));
+                for name in names {
+                    if !order.contains(name) {
+                        order.push(name.clone());
+                    }
+                }
+            }
+            Ok(order)
+        }
+
         let mut visited = HashSet::new();
         let mut acc: HashMap<String, SlotView> = HashMap::new();
         gather(class, schema_uri, sv, conv, &mut visited, &mut acc)?;
+        let order = slot_order(class, sv, conv)?;
+        // A `slot_usage` entry for a slot the class does not otherwise have
+        // still yields a slot; keep those after the ordered ones, by name.
+        let mut rest: Vec<&String> = acc.keys().filter(|k| !order.contains(k)).collect();
+        rest.sort();
+        let slots: Vec<SlotView> = order
+            .iter()
+            .chain(rest)
+            .filter_map(|name| acc.get(name))
+            .map(SlotView::downgrade)
+            .collect();
         let mut hm = HashMap::new();
         for a in [false, true] {
             for b in [false, true] {
@@ -183,7 +241,7 @@ impl ClassView {
         Ok(Self {
             data: Arc::new(ClassViewData {
                 class: class.clone(),
-                slots: acc.values().map(SlotView::downgrade).collect(),
+                slots,
                 schema_uri: schema_uri.to_owned(),
                 descendants_index: hm,
                 slot_lookup: OnceLock::new(),
