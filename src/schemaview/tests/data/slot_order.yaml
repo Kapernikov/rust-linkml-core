@@ -1,0 +1,43 @@
+id: https://example.org/slot-order
+name: slot_order
+prefixes:
+  linkml: https://w3id.org/linkml/
+  ex: https://example.org/slot-order/
+default_prefix: ex
+default_range: string
+slots:
+  g1: {}
+  p2: {}
+  p1: {}
+  n1: {}
+  m1: {}
+  s3: {}
+  s1: {}
+  s2: {}
+classes:
+  GrandParent:
+    slots: [g1]
+    attributes:
+      ga: {}
+  Mix2:
+    mixin: true
+    slots: [n1]
+  Parent:
+    is_a: GrandParent
+    mixins: [Mix2]
+    slots: [p2, p1]
+    attributes:
+      pa: {}
+  Mix:
+    mixin: true
+    slots: [m1]
+  Child:
+    is_a: Parent
+    mixins: [Mix]
+    slots: [s3, s1, s2]
+    attributes:
+      zz: {}
+      aa: {}
+    slot_usage:
+      p1:
+        required: true
