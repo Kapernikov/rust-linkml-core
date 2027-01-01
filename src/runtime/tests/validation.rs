@@ -382,6 +382,9 @@ fn scalar_values_must_fit_their_type_range() {
             ("opens", serde_json::json!("09:00:00Z")),
             ("homepage", serde_json::json!("https://example.org/")),
             ("loose", serde_json::json!(42)),
+            ("length", serde_json::json!(3.5)),
+            ("tally", serde_json::json!(42)),
+            ("link", serde_json::json!("https://example.org/")),
         ];
         for (slot, value) in good {
             let found = issues(slot, value.clone());
@@ -402,6 +405,9 @@ fn scalar_values_must_fit_their_type_range() {
             ("seen", serde_json::json!("1996-07-04")),
             ("opens", serde_json::json!("9:00")),
             ("homepage", serde_json::json!(1)),
+            ("length", serde_json::json!("long")),
+            ("tally", serde_json::json!(4.5)),
+            ("link", serde_json::json!(7)),
         ];
         for (slot, value) in bad {
             let found = issues(slot, value.clone());

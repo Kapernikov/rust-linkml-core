@@ -131,29 +131,52 @@ enum ScalarKind {
 impl ScalarKind {
     const XSD: &'static str = "http://www.w3.org/2001/XMLSchema#";
 
-    /// The kind a type range requires, from its XSD datatype or, when
-    /// `linkml:types` is not loaded, from the builtin type name. A slot without
-    /// a range takes its schema's `default_range` when that names a builtin
-    /// type; with neither, there is nothing to check.
+    /// The kind a type range requires: the builtin type the range's `typeof`
+    /// chain ends in, or the XSD datatype (`uri:`) of the root type in that
+    /// chain. A slot without a range takes its schema's `default_range`.
+    /// `None` -- nothing to check -- when there is no range, when the chain
+    /// ends in a type this constraint does not know, or when the range is not
+    /// a type at all.
     fn of(range: &linkml_schemaview::slotview::RangeInfo, slot: &SlotView) -> Option<Self> {
         if range.range_enum.is_some() || !range.is_range_scalar {
             return None;
         }
-        if let Some(iri) = range.rdf_datatype_iri.as_deref() {
-            return Some(match iri.strip_prefix(Self::XSD) {
-                Some(local) => Self::from_name(local).unwrap_or(Self::String),
-                None => Self::String,
-            });
-        }
-        match range.e.range() {
-            Some(name) => Some(Self::from_name(name).unwrap_or(Self::String)),
-            None => slot
-                .sv()
-                .with_schema_definition(slot.schema_id(), |schema| {
-                    schema.default_range.as_deref().and_then(Self::from_name)
+        let sv = slot.sv();
+        let name = match range.e.range() {
+            Some(name) => name.to_owned(),
+            None => sv
+                .with_schema_definition(slot.schema_id(), |schema| schema.default_range.clone())
+                .flatten()?,
+        };
+        Self::of_type(&sv, name)
+    }
+
+    /// Walk the `typeof` chain from `name` to a builtin type name or an XSD
+    /// `uri:`. Works whether or not `linkml:types` is loaded: the builtin names
+    /// are recognised without their definitions.
+    fn of_type(sv: &linkml_schemaview::schemaview::SchemaView, mut name: String) -> Option<Self> {
+        for _ in 0..32 {
+            if let Some(kind) = Self::from_name(&name) {
+                return Some(kind);
+            }
+            let (parent, uri) = sv.with_schema_definitions(|schemas| {
+                schemas.values().find_map(|schema| {
+                    let t = schema.types.as_ref()?.get(&name)?;
+                    Some((t.typeof_.clone(), t.type_uri.clone()))
                 })
-                .flatten(),
+            })?;
+            match (parent, uri) {
+                (Some(parent), _) => name = parent,
+                (None, Some(uri)) => {
+                    let local = uri
+                        .strip_prefix("xsd:")
+                        .or_else(|| uri.strip_prefix(Self::XSD))?;
+                    return Self::from_name(local);
+                }
+                (None, None) => return None,
+            }
         }
+        None
     }
 
     /// The kind of a builtin LinkML type or XSD datatype, by local name.

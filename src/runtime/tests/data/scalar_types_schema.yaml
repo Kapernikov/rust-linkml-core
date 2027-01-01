@@ -6,6 +6,14 @@ prefixes:
 default_prefix: ex
 imports:
   - linkml:types
+types:
+  Meters:
+    typeof: float
+    uri: ex:Meters
+  Count:
+    typeof: integer
+  Link:
+    typeof: uri
 classes:
   Thing:
     attributes:
@@ -31,3 +39,9 @@ classes:
       homepage:
         range: uri
       loose: {}
+      length:
+        range: Meters
+      tally:
+        range: Count
+      link:
+        range: Link
